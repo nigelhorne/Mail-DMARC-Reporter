@@ -167,8 +167,8 @@ print {$fh}
 	),
 	history_record(
 		job => 'skip1', received => $begin + 400, ip => '203.0.113.9',
-		from => 'example.net', mfrom => 'example.net', rua => ['-'],
-		p => 110, sp => 110, adkim => 115, aspf => 115,
+		from => 'example.net', mfrom => 'example.net', pdomain => 'example.net',
+		rua => ['-'], p => 110, sp => 110, adkim => 115, aspf => 115,
 		dkim => [ ['example.net', 's', 0] ],
 		align_dkim => 4, align_spf => 4, action => 2,
 	);
@@ -193,10 +193,12 @@ is($sent->{'recipients'}, 'dmarc@example.org, abuse@example.org', 'rua addresses
 is($sent->{'message_count'}, 4, 'four messages are in the report');
 
 my @messages = messages_in($out);
-is(scalar(@messages), 1, 'sendmail received one message');
-my $mail = $messages[0];
+is(scalar(@messages), 2, 'sendmail received one message per recipient');
+my ($mail) = grep { /^To: dmarc\@example\.org$/m } @messages;
+ok(defined($mail), 'one message is addressed to the first recipient');
+is(scalar(grep { /^To: abuse\@example\.org$/m } @messages), 1, 'one message is addressed to the second recipient');
 like($mail, qr/\AFrom: dmarc-noreply\@receiver\.example\n/, 'From header is the configured sender');
-like($mail, qr/^To: dmarc\@example\.org, abuse\@example\.org$/m, 'To header has all rua addresses');
+like($mail, qr/^To: dmarc\@example\.org$/m, 'To header has one recipient');
 like($mail, qr/^Subject: Report Domain: example\.org Submitter: receiver\.example Report-ID: <\S+\@receiver\.example>$/m, 'Subject has the report fields');
 like($mail, qr/^Auto-Submitted: auto-generated$/m, 'message is marked auto-generated');
 like($mail, qr/^Content-Type: application\/gzip; name="receiver\.example!example\.org!$begin!$end\.xml\.gz"$/m, 'attachment has the expected name');
@@ -236,7 +238,7 @@ my $again = $reporter->send_reports(
 	'sendmail' => $fake,
 );
 is(scalar(@{$again->{'sent'}}), 0, 'no report is sent again');
-is(message_count($out), 1, 'sendmail still has only the first message');
+is(message_count($out), 2, 'sendmail still has only the original messages');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM reports'), 2, 'no new report row was added');
 
 # Dry run of the next day changes nothing and returns the XML.
@@ -259,7 +261,7 @@ is(scalar(@{$dry->{'previews'}}), 1, 'dry run returns one preview');
 is($dry->{'previews'}[0]{'domain'}, 'example.org', 'preview is for example.org');
 like($dry->{'previews'}[0]{'xml'}, qr/<source_ip>192\.0\.2\.11<\/source_ip>/, 'preview XML has the new message');
 is(scalar(@{$dry->{'sent'}}), 0, 'dry run sends nothing');
-is(message_count($out), 1, 'dry run does not call sendmail');
+is(message_count($out), 2, 'dry run does not call sendmail');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM reports'), 2, 'dry run writes no report row');
 
 my $next_day = $reporter->send_reports(
@@ -268,15 +270,15 @@ my $next_day = $reporter->send_reports(
 	'sendmail' => $fake,
 );
 is(scalar(@{$next_day->{'sent'}}), 1, 'next-day report is sent');
-is(message_count($out), 2, 'sendmail has the next-day message too');
+is(message_count($out), 4, 'sendmail has the next-day messages too');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM reports'), 3, 'next-day report row exists');
 
 # A failed send is kept and retried without making a second report.
 open($fh, '>>', $history) or die "Cannot append $history: $!";
 print {$fh} history_record(
 	job => 'retry1', received => $end + 86400 + 10, ip => '192.0.2.12',
-	from => 'retry.example', mfrom => 'retry.example', spf => 0,
-	rua => ['mailto:dmarc@retry.example'], p => 110, sp => 110,
+		from => 'retry.example', mfrom => 'retry.example', pdomain => 'retry.example',
+		spf => 0, rua => ['mailto:dmarc@retry.example'], p => 110, sp => 110,
 	dkim => [ ['retry.example', 'r', 0] ],
 	align_dkim => 4, align_spf => 4, action => 2,
 );
@@ -295,7 +297,7 @@ is($dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'retry.examp
 my $failed_id = $failed->{'failed'}[0]{'report_id'};
 ok(defined($failed_id) && length($failed_id), 'failed report has an ID');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM reports'), 4, 'one report row for the failed send');
-is(message_count($out), 2, 'nothing reached the sendmail output');
+is(message_count($out), 4, 'nothing reached the sendmail output');
 
 delete $ENV{'FAKE_SENDMAIL_FAIL'};
 my $retried = $reporter->send_reports(
@@ -309,7 +311,7 @@ is($retried->{'sent'}[0]{'report_id'}, $failed_id, 'the retried report keeps the
 is($dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'retry.example'"), 'sent', 'retried report is now sent');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM reports'), 4, 'retry did not make a second report row');
 my @retried_messages = messages_in($out);
-is(scalar(@retried_messages), 3, 'the retried report reached sendmail once');
+is(scalar(@retried_messages), 5, 'the retried report reached sendmail once');
 like($retried_messages[-1], qr/^Subject: Report Domain: retry\.example /m, 'the sent message is for retry.example');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM report_messages'), 7, 'seven messages are assigned to reports');
 
@@ -324,14 +326,16 @@ open(my $lfh, '>', $limit_history) or die "Cannot write $limit_history: $!";
 print {$lfh}
 	history_record(
 		job => 'partial1', received => $limit_begin + 100, ip => '192.0.2.20',
-		from => 'partial.example', mfrom => 'partial.example', spf => 0,
+		from => 'partial.example', mfrom => 'partial.example', pdomain => 'partial.example',
+		spf => 0,
 		rua => ['mailto:small@partial.example!1k', 'mailto:ok@partial.example!10m'],
 		dkim => [ ['partial.example', 's', 0] ],
 		align_dkim => 4, align_spf => 4, action => 2,
 	),
 	history_record(
 		job => 'blocked1', received => $limit_begin + 200, ip => '192.0.2.21',
-		from => 'blocked.example', mfrom => 'blocked.example', spf => 0,
+		from => 'blocked.example', mfrom => 'blocked.example', pdomain => 'blocked.example',
+		spf => 0,
 		rua => ['mailto:small@blocked.example!1'],
 		dkim => [ ['blocked.example', 's', 0] ],
 		align_dkim => 4, align_spf => 4, action => 2,
@@ -357,6 +361,77 @@ my $limit_dbh = DBI->connect("dbi:SQLite:dbname=$limit_db", '', '', { 'RaiseErro
 is($limit_dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'partial.example'"), 'sent', 'the fitting report has status sent');
 is($limit_dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'blocked.example'"), 'skipped', 'the blocked report has status skipped');
 is($limit_dbh->selectrow_array('SELECT COUNT(*) FROM report_messages'), 2, 'the limit-test messages are assigned to reports');
+
+# A report belongs to the policy domain, not the From: subdomain.
+my $sub_db = "$dir/subdomain.sqlite";
+my $sub_history = "$dir/subdomain.dat";
+my $sub_out = "$dir/subdomain.messages";
+$ENV{'FAKE_SENDMAIL_OUT'} = $sub_out;
+my $sub_reporter = Mail::DMARC::Reporter->new(db => $sub_db);
+my $sub_begin = timegm(0, 0, 0, 30, 11, 2026);
+my $sub_end = $sub_begin + 86400;
+open(my $sub_fh, '>', $sub_history) or die "Cannot write $sub_history: $!";
+print {$sub_fh}
+history_record(
+	job => 'sub1', received => $sub_begin + 10, ip => '192.0.2.30',
+	from => 'news.example.com', mfrom => 'news.example.com',
+	pdomain => 'example.com', rua => ['mailto:dmarc@example.com'],
+	dkim => [ ['example.com', 's', 0] ],
+	align_dkim => 4, align_spf => 4, action => 2,
+),
+history_record(
+	job => 'sub2', received => $sub_begin + 20, ip => '192.0.2.31',
+	from => 'example.com', mfrom => 'example.com',
+	pdomain => 'example.com', rua => ['mailto:dmarc@example.com'],
+	dkim => [ ['example.com', 's', 0] ],
+	align_dkim => 4, align_spf => 4, action => 2,
+),
+history_record(
+	job => 'fallback1', received => $sub_begin + 30, ip => '192.0.2.32',
+	from => 'fallback.example', mfrom => 'fallback.example',
+	pdomain => '-', rua => ['mailto:dmarc@fallback.example'],
+	dkim => [ ['fallback.example', 's', 0] ],
+	align_dkim => 4, align_spf => 4, action => 2,
+);
+close($sub_fh);
+is($sub_reporter->import_history($sub_history), 3, 'subdomain messages imported');
+my $sub_result = $sub_reporter->send_reports(
+	'date' => '2026-12-30', 'org_name' => 'Example Receiver',
+'email' => 'dmarc@receiver.example', 'from' => 'dmarc-noreply@receiver.example',
+'sendmail' => $fake,
+);
+is(scalar(@{$sub_result->{'sent'}}), 2, 'two policy-domain reports sent');
+my ($sub_sent) = grep { $_->{'domain'} eq 'example.com' } @{$sub_result->{'sent'}};
+ok(defined($sub_sent), 'one report uses the policy domain');
+is($sub_sent->{'message_count'}, 2, 'both messages for the policy domain are in the report');
+my @sub_messages = messages_in($sub_out);
+my ($sub_mail) = grep { /^To: dmarc\@example\.com$/m } @sub_messages;
+ok(defined($sub_mail), 'the policy-domain report was sent');
+like($sub_mail, qr/^Subject: Report Domain: example\.com /m, 'Subject uses the policy domain');
+like($sub_mail, qr/^Content-Type: application\/gzip; name="receiver\.example!example\.com!$sub_begin!$sub_end\.xml\.gz"$/m, 'attachment name uses the policy domain');
+my $sub_xml = attachment_xml($sub_mail);
+like($sub_xml, qr/<domain>example\.com<\/domain>\s*<adkim>/, 'policy_published uses the policy domain');
+like($sub_xml, qr/<header_from>news\.example\.com<\/header_from>/, 'the subdomain is kept in the record');
+like($sub_xml, qr/<header_from>example\.com<\/header_from>/, 'messages from the policy domain share the report');
+my $sub_dbh = DBI->connect("dbi:SQLite:dbname=$sub_db", '', '', { 'RaiseError' => 1 });
+is($sub_dbh->selectrow_array('SELECT COUNT(*) FROM reports WHERE domain = ?', undef, 'example.com'), 1, 'the policy-domain report row is stored');
+is($sub_dbh->selectrow_array('SELECT COUNT(*) FROM reports WHERE domain = ?', undef, 'news.example.com'), 0, 'no report row uses the subdomain');
+is($sub_dbh->selectrow_array('SELECT COUNT(*) FROM reports WHERE domain = ?', undef, 'fallback.example'), 1, 'a missing pdomain falls back to the From: domain');
+
+# Each recipient is checked against its own sized report email.
+my $size_report = {
+'domain' => 'example.org', 'report_id' => 'size-check', 'filename' => 'receiver.example!example.org!1!2.xml.gz',
+'email' => 'dmarc@receiver.example', 'from_addr' => 'dmarc-noreply@receiver.example',
+'content' => 'AAAA', 'period_begin' => 1, 'period_end' => 2,
+};
+my $first_size = length(Mail::DMARC::Reporter::_build_message($size_report, ['a@example.org']));
+my $second_size = length(Mail::DMARC::Reporter::_build_message($size_report, ['b@example.org']));
+my @size_targets = (
+{ 'address' => 'a@example.org', 'limit' => $first_size },
+{ 'address' => 'b@example.org', 'limit' => $second_size },
+);
+my @size_fit = Mail::DMARC::Reporter::_fit_rua_recipients($size_report, \@size_targets);
+is(scalar(@size_fit), 2, 'recipients that fit when sent to each address are kept');
 
 eval {
 	$reporter->send_reports(

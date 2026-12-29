@@ -58,7 +58,9 @@ DMARC record are normally never written by OpenDMARC.
 
 Reports cover one UTC day.  The day starts at 00:00:00 UTC and ends at the next
 00:00:00 UTC.  By default the day is yesterday in UTC.  Only messages that have
-not been used in an earlier report are selected.  Messages are grouped into
+not been used in an earlier report are selected.  A report belongs to one policy
+domain: the domain where the DMARC record was found.  The `header_from` value
+in each record keeps the From: domain of the message.  Messages are grouped into
 records by source address, disposition, DKIM and SPF alignment, `header_from`,
 `envelope_from`, SPF result and DKIM signature results.  Each record has a
 `count` of how many messages are in the group.
@@ -68,9 +70,10 @@ get a report.  The size suffix that may follow a reporting address, such as
 `!10m`, sets the maximum size of the report email.  The units `k`, `m`,
 `g` and `t` are powers of two; without a unit the number is bytes.  The
 limit applies to the complete email message, including headers and base64
-encoding.  A recipient whose limit is smaller than the report email is not
-used.  If no recipient can accept the report, the domain is recorded as
-`skipped` so its messages are not selected again.
+encoding.  Each recipient gets its own report email, so its limit is
+checked against that message.  A recipient whose limit is smaller than its
+report email is not used.  If no recipient can accept the report, the domain is
+recorded as `skipped` so its messages are not selected again.
 
 The XML follows Appendix C of RFC 7489.  It includes `version`, `fo`,
 `envelope_from` and the SPF `scope` element.  The attachment name uses the
@@ -87,7 +90,7 @@ has status `sent`.
 ## Installation
 
 These instructions are for Amazon Linux 2 with Sendmail and the system Perl
-5.16.3 on `mail.bandsman.co.uk`.  Run them as a user with `sudo` access.
+5.16.3 on `mail.example.com`.  Run them as a user with `sudo` access.
 Change the reporting organization name, email address and sender address if
 your values differ.
 
@@ -123,7 +126,7 @@ The release tag is `rel-opendmarc-1-4-1-1`.  The `-V` output may show
 
 ### Install the Perl SQLite Dependencies
 
-`mail.bandsman.co.uk` uses the Amazon Linux 2 system Perl 5.16.3.  The
+`mail.example.com` uses the Amazon Linux 2 system Perl 5.16.3.  The
 `perl-DBI` and `perl-DBD-SQLite` RPMs are built for this Perl and are already
 installed on the host.
 
@@ -178,7 +181,7 @@ systemd service:
     fi
 
     sudo tee /etc/opendmarc.conf >/dev/null <<'EOF'
-    AuthservID HOSTNAME
+    AuthservID mail.example.com
     HistoryFile /var/spool/opendmarc/history.dat
     RecordAllMessages false
     RejectFailures false
@@ -211,23 +214,144 @@ systemd service:
     sudo systemctl status opendmarc --no-pager
 ```
 
-### Add OpenDMARC to Sendmail
+### Install OpenDKIM
 
-Back up `sendmail.mc`, add the OpenDMARC milter before the first `MAILER`
-line, rebuild `sendmail.cf` and restart Sendmail:
+OpenDMARC needs a DKIM filter to supply DKIM results.  Install OpenDKIM for
+verification only.  Try the EPEL package first:
+
+```
+    sudo yum install -y opendkim
+```
+
+If the package is not available, build OpenDKIM 2.10.3 from source:
+
+```
+    sudo yum install -y gcc make autoconf automake libtool pkgconfig openssl-devel sendmail-devel curl tar
+    sudo yum install -y libbsd-devel || sudo yum install -y \
+        https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-1.1.0-1.el7.x86_64.rpm \
+        https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-devel-1.1.0-1.el7.x86_64.rpm \
+        https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-0.12.2-1.el7.x86_64.rpm \
+        https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-devel-0.12.2-1.el7.x86_64.rpm
+
+    cd /tmp
+    curl -fsSLO https://github.com/trusteddomainproject/OpenDKIM/archive/refs/tags/rel-opendkim-2-10-3.tar.gz
+    rm -rf OpenDKIM-rel-opendkim-2-10-3
+    tar xzf rel-opendkim-2-10-3.tar.gz
+    cd OpenDKIM-rel-opendkim-2-10-3
+    autoreconf -fi
+    ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+        --with-milter=/usr --without-sql-backend --without-openldap \
+        --without-lua --without-unbound --without-libevent \
+        --without-libmemcached --without-librrd --without-odbx \
+        --without-sasl --without-lmdb --without-libcurl \
+        --without-libjansson --without-tre
+    make -j"$(nproc)"
+    sudo make install
+    echo /usr/lib | sudo tee /etc/ld.so.conf.d/opendkim.conf >/dev/null
+    sudo ldconfig
+    /usr/sbin/opendkim -V
+```
+
+Create the OpenDKIM user, configuration and systemd service:
+
+```
+    getent group opendkim >/dev/null || sudo groupadd -r opendkim
+    getent passwd opendkim >/dev/null || sudo useradd -r -g opendkim \
+        -d /var/spool/opendkim -s /sbin/nologin \
+        -c "OpenDKIM Milter" opendkim
+
+    sudo install -d -m 0750 -o opendkim -g opendkim /var/spool/opendkim
+    sudo install -d -m 0755 -o root -g opendkim /etc/opendkim
+
+    sudo tee /etc/opendkim/TrustedHosts >/dev/null <<'EOF'
+    127.0.0.1
+    ::1
+    localhost
+    mail.example.com
+    EOF
+
+    sudo tee /etc/opendkim.conf >/dev/null <<'EOF'
+    Syslog yes
+    UMask 007
+    Mode v
+    Socket inet:8891@localhost
+    UserID opendkim
+    TemporaryDirectory /var/spool/opendkim
+    Canonicalization relaxed/simple
+    AuthservID mail.example.com
+    AlwaysAddARHeader yes
+    AddAllSignatureResults yes
+    InternalHosts /etc/opendkim/TrustedHosts
+    EOF
+    sudo chown root:opendkim /etc/opendkim.conf
+    sudo chmod 0640 /etc/opendkim.conf
+
+    sudo tee /etc/systemd/system/opendkim.service >/dev/null <<'EOF'
+    [Unit]
+    Description=OpenDKIM milter
+    After=network.target nss-lookup.target syslog.target
+
+    [Service]
+    Type=simple
+    ExecStart=/usr/sbin/opendkim -f -x /etc/opendkim.conf
+    Restart=on-failure
+
+    [Install]
+    WantedBy=multi-user.target
+    EOF
+
+    sudo sed -i 's/^AuthservID .*/AuthservID mail.example.com/' /etc/opendmarc.conf
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now opendkim
+    sudo systemctl restart opendmarc
+    sudo systemctl status opendkim --no-pager
+    sudo ss -lntp | grep -E ':8891|:8893'
+```
+
+### Add OpenDKIM and OpenDMARC to Sendmail
+
+Back up `sendmail.mc`, add the OpenDKIM milter before OpenDMARC, add the
+OpenDMARC milter before the first `MAILER` line, rebuild `sendmail.cf` and
+restart Sendmail:
 
 ```
     sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
+    sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendkim/) { if (/^INPUT_MAIL_FILTER\(.opendmarc/m) { s/^INPUT_MAIL_FILTER\(.opendmarc/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nINPUT_MAIL_FILTER(\x60opendmarc/m } else { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nMAILER(/m } }' /etc/mail/sendmail.mc
     sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
-    grep -n 'INPUT_MAIL_FILTER' /etc/mail/sendmail.mc
+    grep -n -E 'INPUT_MAIL_FILTER.*(opendkim|opendmarc)' /etc/mail/sendmail.mc
     sudo make -C /etc/mail
     sudo systemctl restart sendmail
     sudo systemctl status sendmail --no-pager
 ```
 
-The OpenDMARC line must come after the DKIM filter line.  OpenDMARC needs a
-DKIM milter, such as OpenDKIM, to supply DKIM results.  Without one, reports
-have no DKIM results.
+The OpenDKIM line must come before the OpenDMARC line.  OpenDKIM supplies
+DKIM results through the `Authentication-Results` header.
+
+### Check DKIM Results
+
+After new external mail arrives, run the importer and check the DKIM results
+stored in SQLite:
+
+```perl
+    sudo perl -MDBI -e '
+    my $dbh = DBI->connect("dbi:SQLite:dbname=/var/lib/dmarc-reporter/dmarc.sqlite", "", "", { RaiseError => 1, PrintError => 0 });
+    my ($m) = $dbh->selectrow_array("SELECT COUNT(*) FROM messages");
+    my ($s) = $dbh->selectrow_array("SELECT COUNT(*) FROM signatures");
+    print "messages=$m signatures=$s\n";
+    my %name = (0=>"pass", 2=>"fail", 3=>"neutral", 4=>"temperror", 5=>"permerror", 6=>"none", 7=>"fail", 8=>"policy", 9=>"permerror", 10=>"pass", 12=>"fail");
+    my $rows = $dbh->selectall_arrayref("SELECT result, COUNT(*) FROM signatures GROUP BY result");
+    for my $r (@$rows) {
+            my $code = defined($r->[0]) ? $r->[0] : "null";
+            my $label = defined($r->[0]) ? ($name{$r->[0]} // "code $r->[0]") : "none";
+            print "dkim=$label ($code): " . $r->[1] . "\n";
+    }
+    '
+```
+
+If `signatures` is 0, or every result is `none`, OpenDMARC is not receiving
+DKIM results.  Check that OpenDKIM is running, that it listens on port 8891,
+and that its Sendmail filter line comes before OpenDMARC.  Only new messages
+get DKIM results; messages imported earlier stay unchanged.
 
 ### Deploy Mail-DMARC-Reporter
 
@@ -235,15 +359,15 @@ On your workstation, build the distribution archive and copy it to the mail
 host:
 
 ```
-    cd /home/njh/src/njh/Mail-DMARC-Reporter
+    cd /path/to/Mail-DMARC-Reporter
     perl Makefile.PL
     make dist
-    scp Mail-DMARC-Reporter-0.001.tar.gz ec2-user@mail.bandsman.co.uk:/tmp/
+    scp Mail-DMARC-Reporter-0.001.tar.gz user@mail.example.com:/tmp/
 ```
 
-Replace `ec2-user` with your SSH user if it is different.
+Replace `user` with your SSH user if it is different.
 
-On `mail.bandsman.co.uk`, install it for the system Perl 5.16.3:
+On `mail.example.com`, install it for the system Perl 5.16.3:
 
 ```
     PERL=$(command -v perl)
@@ -263,13 +387,13 @@ On `mail.bandsman.co.uk`, install it for the system Perl 5.16.3:
 Create the cron jobs and test the commands.  Change `ORG_NAME`,
 `DMARC_EMAIL` and `DMARC_FROM` if your real values differ.  Use an address
 that exists and can receive mail for both addresses; this example uses
-`alerts@bandsman.co.uk`.
+`dmarc@example.com`.
 
 ```
     BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
-    ORG_NAME='Bandsman'
-    DMARC_EMAIL='alerts@bandsman.co.uk'
-    DMARC_FROM='alerts@bandsman.co.uk'
+    ORG_NAME='Example Receiver'
+    DMARC_EMAIL='dmarc@example.com'
+    DMARC_FROM='dmarc-noreply@example.com'
 
     sudo tee /etc/cron.d/dmarc-reporter >/dev/null <<EOF
     SHELL=/bin/sh
@@ -456,9 +580,10 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC, parse
-received reports or use a database server.  It stores data in a local SQLite
-file.
+needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC or DKIM,
+parse received reports or use a database server.  OpenDMARC needs a DKIM
+filter such as OpenDKIM; the INSTALLATION section shows how to install and
+configure both filters.  It stores data in a local SQLite file.
 
 Use `Mail::DMARC` if you want validation and reporting in one package, or if
 you do not use OpenDMARC.  Use this module if OpenDMARC already checks your
@@ -473,7 +598,7 @@ RFC 7489, `dmarc-import-history`, `dmarc-send-reports`.
 
 ## Author
 
-Nigel Horne, `<njh at nigelhorne.com>`
+Nigel Horne, `<njh at example.com>`
 
 ## Licence
 

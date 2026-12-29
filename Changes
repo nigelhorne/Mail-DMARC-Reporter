@@ -10,3 +10,7 @@ Revision history for Mail-DMARC-Reporter
 	- Add a comparison with Mail::DMARC to the POD.
 	- Add installation instructions for OpenDMARC 1.4.1.1, the Perl SQLite
 	  dependencies and deployment.
+	- Use the policy domain for report grouping, XML, filenames and report IDs.
+	- Check rua size limits for each recipient and send one email per recipient.
+	- Lock imports and sends, and detect a truncated and regrown history file.
+	- Validate source addresses and document OpenDKIM setup.

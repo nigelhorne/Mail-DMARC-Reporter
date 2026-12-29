@@ -20,7 +20,7 @@ use Encode qw(encode);
 use Fcntl qw(:flock SEEK_SET);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use MIME::Base64 qw(decode_base64 encode_base64);
-use Socket qw(AF_INET6 inet_pton);
+use Socket qw(AF_INET AF_INET6 inet_pton);
 use Time::Local qw(timegm);
 
 our $VERSION = '0.001';
@@ -28,6 +28,26 @@ our $VERSION = '0.001';
 my %HISTORY_KEYS = map { $_ => 1 } qw(
 	action adkim align_dkim align_spf arc arc_policy aspf dkim from ipaddr job
 	mfrom p pct pdomain policy received reporter rua sp spf
+);
+
+my %RUA_UNITS = (
+	'' => 1,
+	'k' => 1024,
+	'm' => 1024**2,
+	'g' => 1024**3,
+	't' => 1024**4,
+);
+
+my %SPF_RESULT_NAMES = (
+	0 => 'pass', 2 => 'softfail', 3 => 'neutral', 4 => 'temperror',
+	5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'fail',
+	9 => 'permerror', 10 => 'pass', 12 => 'fail',
+);
+
+my %DKIM_RESULT_NAMES = (
+	0 => 'pass', 2 => 'fail', 3 => 'neutral', 4 => 'temperror',
+	5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'policy',
+	9 => 'permerror', 10 => 'pass', 12 => 'fail',
 );
 
 sub new
@@ -62,9 +82,11 @@ sub _create_schema
 		CREATE TABLE IF NOT EXISTS import_state (
 			path TEXT PRIMARY KEY,
 			inode INTEGER NOT NULL,
-			offset INTEGER NOT NULL
+			offset INTEGER NOT NULL,
+			tail_hash TEXT
 		)
 	});
+	$self->_ensure_column('import_state', 'tail_hash', 'TEXT');
 
 	$dbh->do(q{
 		CREATE TABLE IF NOT EXISTS messages (
@@ -116,6 +138,7 @@ sub _create_schema
 			email TEXT NOT NULL,
 			from_addr TEXT NOT NULL,
 			recipients TEXT NOT NULL,
+			sent_recipients TEXT NOT NULL DEFAULT '',
 			filename TEXT NOT NULL,
 			content TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -134,7 +157,32 @@ sub _create_schema
 	});
 	$dbh->do('CREATE INDEX IF NOT EXISTS idx_report_messages_message ON report_messages(message_id)');
 
+	$self->_ensure_column('reports', 'sent_recipients', "TEXT NOT NULL DEFAULT ''");
+
 	return;
+}
+
+sub _ensure_column
+{
+	my ($self, $table, $column, $definition) = @_;
+
+	my $rows = $self->{'_dbh'}->selectall_arrayref("PRAGMA table_info($table)");
+	return if(grep { $_->[1] eq $column } @$rows);
+
+	$self->{'_dbh'}->do("ALTER TABLE $table ADD COLUMN $column $definition");
+	return;
+}
+
+sub _lock_file
+{
+	my ($self, $kind) = @_;
+
+	return undef if($self->{'db'} eq ':memory:');
+	my $path = $self->{'db'} . ".$kind.lock";
+	open(my $fh, '>>', $path) or croak "Cannot open lock file $path: $!";
+	flock($fh, LOCK_EX) or croak "Cannot lock $path: $!";
+
+	return $fh;
 }
 
 sub import_history
@@ -145,17 +193,23 @@ sub import_history
 
 	open(my $fh, '<', $path) or croak "Cannot open $path: $!";
 	flock($fh, LOCK_SH) or croak "Cannot lock $path: $!";
+	my $lock = $self->_lock_file('import');
 
 	my @stat = stat($fh);
 	my ($ino, $size) = @stat[1, 7];
 	my $state = $self->{'_dbh'}->selectrow_hashref(
-		'SELECT inode, offset FROM import_state WHERE path = ?',
+		'SELECT inode, offset, tail_hash FROM import_state WHERE path = ?',
 		undef, $path,
 	);
 
 	my $start = 0;
 	if($state && $state->{'inode'} == $ino && $state->{'offset'} >= 0 && $state->{'offset'} <= $size) {
-		$start = $state->{'offset'};
+		if(!defined($state->{'tail_hash'})) {
+			$start = $state->{'offset'};
+		} else {
+			my $tail_hash = _history_tail_hash($fh, $state->{'offset'});
+			$start = $state->{'offset'} if(defined($tail_hash) && $tail_hash eq $state->{'tail_hash'});
+		}
 	}
 	seek($fh, $start, SEEK_SET) or croak "Cannot seek $path: $!";
 
@@ -221,9 +275,11 @@ sub import_history
 			$count++ if($self->_insert_record($record));
 		}
 
+		my $tail_hash = _history_tail_hash($fh, $last_complete);
+		croak "Cannot read $path: $!" unless(defined($tail_hash));
 		$dbh->do(q{
-			INSERT OR REPLACE INTO import_state (path, inode, offset) VALUES (?, ?, ?)
-		}, undef, $path, $ino, $last_complete);
+			INSERT OR REPLACE INTO import_state (path, inode, offset, tail_hash) VALUES (?, ?, ?, ?)
+		}, undef, $path, $ino, $last_complete, $tail_hash);
 		$dbh->commit();
 		1;
 	};
@@ -249,7 +305,7 @@ sub _insert_record
 	return 0 unless(defined($domain));
 
 	my $ip = _clean_text($record->{'ipaddr'});
-	return 0 unless(defined($ip) && $ip =~ /\A[0-9A-Fa-f:.]+\z/);
+	return 0 unless(defined($ip) && _valid_ip($ip));
 
 	my $received = _int_value($record->{'received'});
 	return 0 unless(defined($received));
@@ -329,6 +385,8 @@ sub send_reports
 		'skipped' => [],
 		'previews' => [],
 	);
+
+	my $lock = $dry_run ? undef : $self->_lock_file('send');
 
 	if(!$dry_run) {
 		foreach my $report ($self->pending_reports()) {
@@ -436,13 +494,13 @@ sub _domains_with_unreported
 	my ($self, $begin, $end) = @_;
 
 	my $rows = $self->{'_dbh'}->selectcol_arrayref(q{
-		SELECT DISTINCT m.header_from
+		SELECT DISTINCT COALESCE(NULLIF(m.policy_domain, ''), m.header_from) AS domain
 		FROM messages m
 		WHERE m.received >= ? AND m.received < ?
 			AND NOT EXISTS (
 				SELECT 1 FROM report_messages rm WHERE rm.message_id = m.id
 			)
-		ORDER BY m.header_from
+		ORDER BY domain
 	}, undef, $begin, $end);
 
 	return @$rows;
@@ -455,7 +513,8 @@ sub _messages_for_domain
 	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
 		SELECT m.*
 		FROM messages m
-		WHERE m.header_from = ? AND m.received >= ? AND m.received < ?
+		WHERE COALESCE(NULLIF(m.policy_domain, ''), m.header_from) = ?
+			AND m.received >= ? AND m.received < ?
 			AND NOT EXISTS (
 				SELECT 1 FROM report_messages rm WHERE rm.message_id = m.id
 			)
@@ -704,24 +763,41 @@ sub _deliver_report
 			if(!defined($value) || $value =~ /[\x00-\x1f\x7f]/ || $value eq '' || $value =~ /\A-/);
 	}
 
-	my $message = _build_message($report, \@to);
+	my %sent = map { $_ => 1 } grep { length } split(/,\s*/, $report->{'sent_recipients'} // '');
+	my @pending = grep { !$sent{$_} } @to;
+	if(!@pending) {
+		$self->{'_dbh'}->do(
+			"UPDATE reports SET status = 'sent', sent_at = COALESCE(sent_at, ?), error = NULL WHERE id = ?",
+			undef, time(), $report->{'id'},
+		);
+		return (1, undef);
+	}
 
 	local $SIG{'PIPE'} = sub { };
-	my $handle;
-	if(!open($handle, '|-', $sendmail, '-t', '-f', $from)) {
-		return $self->_delivery_failed($report, "Cannot run $sendmail: $!");
-	}
-	my $written = print {$handle} $message;
-	my $closed = close($handle);
-	if(!$written || !$closed) {
-		my $status = $? >> 8;
-		my $error = 'sendmail failed' . ($status ? " with status $status" : '');
-		return $self->_delivery_failed($report, $error);
+	foreach my $recipient (@pending) {
+		my $message = _build_message($report, [$recipient]);
+		my $handle;
+		if(!open($handle, '|-', $sendmail, '-t', '-f', $from)) {
+			return $self->_delivery_failed($report, "Cannot run $sendmail: $!");
+		}
+		my $written = print {$handle} $message;
+		my $closed = close($handle);
+		if(!$written || !$closed) {
+			my $status = $? >> 8;
+			my $error = 'sendmail failed' . ($status ? " with status $status" : '');
+			return $self->_delivery_failed($report, $error);
+		}
+		$sent{$recipient} = 1;
+		my $sent_list = join(',', grep { $sent{$_} } @to);
+		$self->{'_dbh'}->do(
+			'UPDATE reports SET sent_recipients = ? WHERE id = ?',
+			undef, $sent_list, $report->{'id'},
+		);
 	}
 
 	$self->{'_dbh'}->do(
-		"UPDATE reports SET status = 'sent', sent_at = ?, error = NULL WHERE id = ?",
-		undef, time(), $report->{'id'},
+		"UPDATE reports SET status = 'sent', sent_at = ?, error = NULL, sent_recipients = ? WHERE id = ?",
+		undef, time(), join(',', @to), $report->{'id'},
 	);
 	return (1, undef);
 }
@@ -817,13 +893,6 @@ sub _rua_recipients
 {
 	my $rua = shift;
 
-	my %units = (
-		'' => 1,
-		'k' => 1024,
-		'm' => 1024**2,
-		'g' => 1024**3,
-		't' => 1024**4,
-	);
 	my @recipients;
 	my %seen;
 	foreach my $line (split(/\n/, $rua // '')) {
@@ -835,7 +904,7 @@ sub _rua_recipients
 			if($address =~ /!([0-9]+)([kmgt]?)\z/i) {
 				my ($count, $unit) = ($1, lc($2));
 				$address =~ s/![0-9]+[kmgt]?\z//i;
-				$limit = $count * $units{$unit};
+				$limit = $count * $RUA_UNITS{$unit};
 			}
 			next unless(_valid_address($address));
 			next if($seen{$address}++);
@@ -853,15 +922,11 @@ sub _fit_rua_recipients
 {
 	my ($report, $targets) = @_;
 
-	my @allowed = @$targets;
-	while(@allowed) {
-		my @addresses = map { $_->{'address'} } @allowed;
-		my $size = length(_build_message($report, \@addresses));
-		my @fits = grep {
-			!defined($_->{'limit'}) || $size <= $_->{'limit'}
-		} @allowed;
-		last if(@fits == @allowed);
-		@allowed = @fits;
+	my @allowed;
+	foreach my $target (@$targets) {
+		my $size = length(_build_message($report, [ $target->{'address'} ]));
+		next if(defined($target->{'limit'}) && $size > $target->{'limit'});
+		push @allowed, $target;
 	}
 
 	return @allowed;
@@ -970,13 +1035,8 @@ sub _spf_result
 	my $code = shift;
 
 	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
-	my %map = (
-		0 => 'pass', 2 => 'softfail', 3 => 'neutral', 4 => 'temperror',
-		5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'fail',
-		9 => 'permerror', 10 => 'pass', 12 => 'fail',
-	);
 
-	return $map{$code} // 'none';
+	return $SPF_RESULT_NAMES{$code} // 'none';
 }
 
 sub _dkim_result
@@ -984,13 +1044,35 @@ sub _dkim_result
 	my $code = shift;
 
 	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
-	my %map = (
-		0 => 'pass', 2 => 'fail', 3 => 'neutral', 4 => 'temperror',
-		5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'policy',
-		9 => 'permerror', 10 => 'pass', 12 => 'fail',
-	);
 
-	return $map{$code} // 'none';
+	return $DKIM_RESULT_NAMES{$code} // 'none';
+}
+
+sub _history_tail_hash
+{
+	my ($fh, $offset) = @_;
+
+	my $length = $offset < 256 ? $offset : 256;
+	return md5_hex('') if($length == 0);
+
+	return undef unless(seek($fh, $offset - $length, SEEK_SET));
+	my $tail = '';
+	my $read = read($fh, $tail, $length);
+	return undef unless(defined($read) && $read == $length);
+
+	return md5_hex($tail);
+}
+
+sub _valid_ip
+{
+	my $ip = shift;
+
+	return 0 unless(defined($ip) && length($ip));
+	return 0 if($ip =~ /[^0-9A-Fa-f:.]/);
+	return 1 if(defined eval { inet_pton(AF_INET, $ip) });
+	return 1 if(defined eval { inet_pton(AF_INET6, $ip) });
+
+	return 0;
 }
 
 sub _normalize_ip
@@ -1127,7 +1209,9 @@ DMARC record are normally never written by OpenDMARC.
 
 Reports cover one UTC day.  The day starts at 00:00:00 UTC and ends at the next
 00:00:00 UTC.  By default the day is yesterday in UTC.  Only messages that have
-not been used in an earlier report are selected.  Messages are grouped into
+not been used in an earlier report are selected.  A report belongs to one policy
+domain: the domain where the DMARC record was found.  The C<header_from> value
+in each record keeps the From: domain of the message.  Messages are grouped into
 records by source address, disposition, DKIM and SPF alignment, C<header_from>,
 C<envelope_from>, SPF result and DKIM signature results.  Each record has a
 C<count> of how many messages are in the group.
@@ -1137,9 +1221,10 @@ get a report.  The size suffix that may follow a reporting address, such as
 C<!10m>, sets the maximum size of the report email.  The units C<k>, C<m>,
 C<g> and C<t> are powers of two; without a unit the number is bytes.  The
 limit applies to the complete email message, including headers and base64
-encoding.  A recipient whose limit is smaller than the report email is not
-used.  If no recipient can accept the report, the domain is recorded as
-C<skipped> so its messages are not selected again.
+encoding.  Each recipient gets its own report email, so its limit is
+checked against that message.  A recipient whose limit is smaller than its
+report email is not used.  If no recipient can accept the report, the domain is
+recorded as C<skipped> so its messages are not selected again.
 
 The XML follows Appendix C of RFC 7489.  It includes C<version>, C<fo>,
 C<envelope_from> and the SPF C<scope> element.  The attachment name uses the
@@ -1156,7 +1241,7 @@ has status C<sent>.
 =head1 INSTALLATION
 
 These instructions are for Amazon Linux 2 with Sendmail and the system Perl
-5.16.3 on C<mail.bandsman.co.uk>.  Run them as a user with C<sudo> access.
+5.16.3 on C<mail.example.com>.  Run them as a user with C<sudo> access.
 Change the reporting organization name, email address and sender address if
 your values differ.
 
@@ -1190,7 +1275,7 @@ C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.
 
 =head2 Install the Perl SQLite dependencies
 
-C<mail.bandsman.co.uk> uses the Amazon Linux 2 system Perl 5.16.3.  The
+C<mail.example.com> uses the Amazon Linux 2 system Perl 5.16.3.  The
 C<perl-DBI> and C<perl-DBD-SQLite> RPMs are built for this Perl and are already
 installed on the host.
 
@@ -1238,7 +1323,7 @@ systemd service:
 	fi
 
 	sudo tee /etc/opendmarc.conf >/dev/null <<'EOF'
-	AuthservID HOSTNAME
+	AuthservID mail.example.com
 	HistoryFile /var/spool/opendmarc/history.dat
 	RecordAllMessages false
 	RejectFailures false
@@ -1270,35 +1355,148 @@ systemd service:
 	sudo systemctl enable --now opendmarc
 	sudo systemctl status opendmarc --no-pager
 
-=head2 Add OpenDMARC to Sendmail
+=head2 Install OpenDKIM
 
-Back up C<sendmail.mc>, add the OpenDMARC milter before the first C<MAILER>
-line, rebuild C<sendmail.cf> and restart Sendmail:
+OpenDMARC needs a DKIM filter to supply DKIM results.  Install OpenDKIM for
+verification only.  Try the EPEL package first:
+
+	sudo yum install -y opendkim
+
+If the package is not available, build OpenDKIM 2.10.3 from source:
+
+	sudo yum install -y gcc make autoconf automake libtool pkgconfig openssl-devel sendmail-devel curl tar
+	sudo yum install -y libbsd-devel || sudo yum install -y \
+	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-1.1.0-1.el7.x86_64.rpm \
+	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-devel-1.1.0-1.el7.x86_64.rpm \
+	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-0.12.2-1.el7.x86_64.rpm \
+	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-devel-0.12.2-1.el7.x86_64.rpm
+
+	cd /tmp
+	curl -fsSLO https://github.com/trusteddomainproject/OpenDKIM/archive/refs/tags/rel-opendkim-2-10-3.tar.gz
+	rm -rf OpenDKIM-rel-opendkim-2-10-3
+	tar xzf rel-opendkim-2-10-3.tar.gz
+	cd OpenDKIM-rel-opendkim-2-10-3
+	autoreconf -fi
+	./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	    --with-milter=/usr --without-sql-backend --without-openldap \
+	    --without-lua --without-unbound --without-libevent \
+	    --without-libmemcached --without-librrd --without-odbx \
+	    --without-sasl --without-lmdb --without-libcurl \
+	    --without-libjansson --without-tre
+	make -j"$(nproc)"
+	sudo make install
+	echo /usr/lib | sudo tee /etc/ld.so.conf.d/opendkim.conf >/dev/null
+	sudo ldconfig
+	/usr/sbin/opendkim -V
+
+Create the OpenDKIM user, configuration and systemd service:
+
+	getent group opendkim >/dev/null || sudo groupadd -r opendkim
+	getent passwd opendkim >/dev/null || sudo useradd -r -g opendkim \
+	    -d /var/spool/opendkim -s /sbin/nologin \
+	    -c "OpenDKIM Milter" opendkim
+
+	sudo install -d -m 0750 -o opendkim -g opendkim /var/spool/opendkim
+	sudo install -d -m 0755 -o root -g opendkim /etc/opendkim
+
+	sudo tee /etc/opendkim/TrustedHosts >/dev/null <<'EOF'
+	127.0.0.1
+	::1
+	localhost
+	mail.example.com
+	EOF
+
+	sudo tee /etc/opendkim.conf >/dev/null <<'EOF'
+	Syslog yes
+	UMask 007
+	Mode v
+	Socket inet:8891@localhost
+	UserID opendkim
+	TemporaryDirectory /var/spool/opendkim
+	Canonicalization relaxed/simple
+	AuthservID mail.example.com
+	AlwaysAddARHeader yes
+	AddAllSignatureResults yes
+	InternalHosts /etc/opendkim/TrustedHosts
+	EOF
+	sudo chown root:opendkim /etc/opendkim.conf
+	sudo chmod 0640 /etc/opendkim.conf
+
+	sudo tee /etc/systemd/system/opendkim.service >/dev/null <<'EOF'
+	[Unit]
+	Description=OpenDKIM milter
+	After=network.target nss-lookup.target syslog.target
+
+	[Service]
+	Type=simple
+	ExecStart=/usr/sbin/opendkim -f -x /etc/opendkim.conf
+	Restart=on-failure
+
+	[Install]
+	WantedBy=multi-user.target
+	EOF
+
+	sudo sed -i 's/^AuthservID .*/AuthservID mail.example.com/' /etc/opendmarc.conf
+	sudo systemctl daemon-reload
+	sudo systemctl enable --now opendkim
+	sudo systemctl restart opendmarc
+	sudo systemctl status opendkim --no-pager
+	sudo ss -lntp | grep -E ':8891|:8893'
+
+=head2 Add OpenDKIM and OpenDMARC to Sendmail
+
+Back up C<sendmail.mc>, add the OpenDKIM milter before OpenDMARC, add the
+OpenDMARC milter before the first C<MAILER> line, rebuild C<sendmail.cf> and
+restart Sendmail:
 
 	sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
+	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendkim/) { if (/^INPUT_MAIL_FILTER\(.opendmarc/m) { s/^INPUT_MAIL_FILTER\(.opendmarc/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nINPUT_MAIL_FILTER(\x60opendmarc/m } else { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nMAILER(/m } }' /etc/mail/sendmail.mc
 	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
-	grep -n 'INPUT_MAIL_FILTER' /etc/mail/sendmail.mc
+	grep -n -E 'INPUT_MAIL_FILTER.*(opendkim|opendmarc)' /etc/mail/sendmail.mc
 	sudo make -C /etc/mail
 	sudo systemctl restart sendmail
 	sudo systemctl status sendmail --no-pager
 
-The OpenDMARC line must come after the DKIM filter line.  OpenDMARC needs a
-DKIM milter, such as OpenDKIM, to supply DKIM results.  Without one, reports
-have no DKIM results.
+The OpenDKIM line must come before the OpenDMARC line.  OpenDKIM supplies
+DKIM results through the C<Authentication-Results> header.
+
+=head2 Check DKIM results
+
+After new external mail arrives, run the importer and check the DKIM results
+stored in SQLite:
+
+	sudo perl -MDBI -e '
+	my $dbh = DBI->connect("dbi:SQLite:dbname=/var/lib/dmarc-reporter/dmarc.sqlite", "", "", { RaiseError => 1, PrintError => 0 });
+	my ($m) = $dbh->selectrow_array("SELECT COUNT(*) FROM messages");
+	my ($s) = $dbh->selectrow_array("SELECT COUNT(*) FROM signatures");
+	print "messages=$m signatures=$s\n";
+	my %name = (0=>"pass", 2=>"fail", 3=>"neutral", 4=>"temperror", 5=>"permerror", 6=>"none", 7=>"fail", 8=>"policy", 9=>"permerror", 10=>"pass", 12=>"fail");
+	my $rows = $dbh->selectall_arrayref("SELECT result, COUNT(*) FROM signatures GROUP BY result");
+	for my $r (@$rows) {
+		my $code = defined($r->[0]) ? $r->[0] : "null";
+		my $label = defined($r->[0]) ? ($name{$r->[0]} // "code $r->[0]") : "none";
+		print "dkim=$label ($code): " . $r->[1] . "\n";
+	}
+	'
+
+If C<signatures> is 0, or every result is C<none>, OpenDMARC is not receiving
+DKIM results.  Check that OpenDKIM is running, that it listens on port 8891,
+and that its Sendmail filter line comes before OpenDMARC.  Only new messages
+get DKIM results; messages imported earlier stay unchanged.
 
 =head2 Deploy Mail-DMARC-Reporter
 
 On your workstation, build the distribution archive and copy it to the mail
 host:
 
-	cd /home/njh/src/njh/Mail-DMARC-Reporter
+	cd /path/to/Mail-DMARC-Reporter
 	perl Makefile.PL
 	make dist
-	scp Mail-DMARC-Reporter-0.001.tar.gz ec2-user@mail.bandsman.co.uk:/tmp/
+	scp Mail-DMARC-Reporter-0.001.tar.gz user@mail.example.com:/tmp/
 
-Replace C<ec2-user> with your SSH user if it is different.
+Replace C<user> with your SSH user if it is different.
 
-On C<mail.bandsman.co.uk>, install it for the system Perl 5.16.3:
+On C<mail.example.com>, install it for the system Perl 5.16.3:
 
 	PERL=$(command -v perl)
 	cd /tmp
@@ -1316,12 +1514,12 @@ On C<mail.bandsman.co.uk>, install it for the system Perl 5.16.3:
 Create the cron jobs and test the commands.  Change C<ORG_NAME>,
 C<DMARC_EMAIL> and C<DMARC_FROM> if your real values differ.  Use an address
 that exists and can receive mail for both addresses; this example uses
-C<alerts@bandsman.co.uk>.
+C<dmarc@example.com>.
 
 	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
-	ORG_NAME='Bandsman'
-	DMARC_EMAIL='alerts@bandsman.co.uk'
-	DMARC_FROM='alerts@bandsman.co.uk'
+	ORG_NAME='Example Receiver'
+	DMARC_EMAIL='dmarc@example.com'
+	DMARC_FROM='dmarc-noreply@example.com'
 
 	sudo tee /etc/cron.d/dmarc-reporter >/dev/null <<EOF
 	SHELL=/bin/sh
@@ -1515,9 +1713,10 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC, parse
-received reports or use a database server.  It stores data in a local SQLite
-file.
+needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC or DKIM,
+parse received reports or use a database server.  OpenDMARC needs a DKIM
+filter such as OpenDKIM; the INSTALLATION section shows how to install and
+configure both filters.  It stores data in a local SQLite file.
 
 Use C<Mail::DMARC> if you want validation and reporting in one package, or if
 you do not use OpenDMARC.  Use this module if OpenDMARC already checks your
@@ -1532,7 +1731,7 @@ RFC 7489, C<dmarc-import-history>, C<dmarc-send-reports>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at nigelhorne.com> >>
+Nigel Horne, C<< <njh at example.com> >>
 
 =head1 LICENCE
 

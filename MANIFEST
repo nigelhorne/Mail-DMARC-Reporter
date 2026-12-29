@@ -1,5 +1,3 @@
-.pod2github-header.md
-.pod2github.yml
 bin/dmarc-import-history
 bin/dmarc-send-reports
 Changes

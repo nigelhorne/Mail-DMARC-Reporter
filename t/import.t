@@ -83,8 +83,8 @@ print {$fh}
 	history_record(job => 'two', received => 1001, ip => '198.51.100.5', spf => 7),
 	history_record(
 		job => 'three', received => 1002, from => 'example.net',
-		mfrom => 'example.net', rua => ['-'], p => 110, sp => 110,
-		adkim => 115, aspf => 115,
+		mfrom => 'example.net', pdomain => 'example.net', rua => ['-'],
+		p => 110, sp => 110, adkim => 115, aspf => 115,
 		dkim => [ ['example.net', 's', 0] ],
 	);
 close($fh);
@@ -116,6 +116,12 @@ is($reporter->import_history($history), 0, 'a record without a valid IP address 
 is($dbh->selectrow_array('SELECT COUNT(*) FROM messages'), 3, 'the ignored record is not stored');
 
 open($fh, '>>', $history) or die "Cannot append $history: $!";
+print {$fh} history_record(job => 'badip', received => 1998, ip => '999.999.999.999');
+close($fh);
+is($reporter->import_history($history), 0, 'a record with an invalid IPv4 address is ignored');
+is($dbh->selectrow_array('SELECT COUNT(*) FROM messages'), 3, 'the malformed IPv4 record is not stored');
+
+open($fh, '>>', $history) or die "Cannot append $history: $!";
 print {$fh} history_record(job => 'four', received => 2000, ip => '203.0.113.4');
 close($fh);
 is($reporter->import_history($history), 1, 'appended record is imported');
@@ -143,5 +149,32 @@ close($fh);
 is($reporter->import_history($history), 1, 'the record is imported once its last line ends');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM messages'), 6, 'six messages stored');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM messages WHERE job = ?', undef, 'six'), 1, 'the completed record is there once');
+
+# A same-inode truncate and regrow past the old offset starts from the start.
+my $old_size = -s $history;
+my $regrown = '';
+my $regrown_count = 0;
+while(length($regrown) <= $old_size + 500) {
+	$regrown_count++;
+	$regrown .= history_record(
+		job => "regrown$regrown_count", received => 5000 + $regrown_count,
+		ip => '203.0.113.7',
+	);
+}
+open($fh, '>', $history) or die "Cannot truncate $history: $!";
+print {$fh} $regrown;
+close($fh);
+is(
+	$reporter->import_history($history), $regrown_count,
+	'a same-inode truncated and regrown file is read from the start',
+);
+is(
+	$dbh->selectrow_array('SELECT COUNT(*) FROM messages WHERE job LIKE ?', undef, 'regrown%'),
+	$regrown_count, 'all records in the regrown file are stored',
+);
+is(
+	$dbh->selectrow_array('SELECT COUNT(*) FROM messages'),
+	6 + $regrown_count, 'the regrown messages are added once',
+);
 
 done_testing();

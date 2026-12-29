@@ -114,7 +114,7 @@ dmarc-send-reports - send DMARC aggregate reports from OpenDMARC history
 =head1 DESCRIPTION
 
 Reads messages stored by C<dmarc-import-history>, builds one DMARC aggregate
-report for each From: domain with unreported messages in the selected UTC day,
+report for each policy domain with unreported messages in the selected UTC day,
 and sends each report through sendmail(1) to the mailto reporting addresses in
 that domain's DMARC record.
 
@@ -213,7 +213,7 @@ C<dmarc-import-history>, L<Mail::DMARC::Reporter>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at nigelhorne.com> >>
+Nigel Horne, C<< <njh at example.com> >>
 
 =head1 LICENCE
 

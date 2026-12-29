@@ -115,7 +115,7 @@ C<dmarc-send-reports>, L<Mail::DMARC::Reporter>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at nigelhorne.com> >>
+Nigel Horne, C<< <njh at example.com> >>
 
 =head1 LICENCE
 
