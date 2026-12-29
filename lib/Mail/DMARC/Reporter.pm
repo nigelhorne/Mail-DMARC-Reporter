@@ -358,10 +358,10 @@ sub send_reports
 			$a->{'received'} <=> $b->{'received'} || $a->{'id'} <=> $b->{'id'}
 		} @messages)[-1];
 
-		my @recipients = _rua_recipients($latest->{'rua'});
+		my @targets = _rua_recipients($latest->{'rua'});
 		my $message_ids = [ map { $_->{'id'} } @messages ];
 
-		if(!@recipients) {
+		if(!@targets) {
 			my $reason = 'no mailto rua in DMARC record';
 			push @{$result{'skipped'}}, {
 				'domain' => $domain,
@@ -388,7 +388,22 @@ sub send_reports
 		my $report = $self->_build_report(
 			$domain, $begin, $end, $org_name, $email, $from, $latest, \@messages,
 		);
-		$report->{'recipients'} = join(', ', @recipients);
+		my @recipients = _fit_rua_recipients($report, \@targets);
+		if(!@recipients) {
+			my $reason = 'report size exceeds all rua size limits';
+			push @{$result{'skipped'}}, {
+				'domain' => $domain,
+				'reason' => $reason,
+			};
+			if(!$dry_run) {
+				$report->{'recipients'} = '';
+				$report->{'filename'} = '';
+				$report->{'content'} = '';
+				$self->_store_report($report, $message_ids, 'skipped', $reason);
+			}
+			next;
+		}
+		$report->{'recipients'} = join(', ', map { $_->{'address'} } @recipients);
 
 		if($dry_run) {
 			push @{$result{'previews'}}, $report;
@@ -689,14 +704,44 @@ sub _deliver_report
 			if(!defined($value) || $value =~ /[\x00-\x1f\x7f]/ || $value eq '' || $value =~ /\A-/);
 	}
 
+	my $message = _build_message($report, \@to);
+
+	local $SIG{'PIPE'} = sub { };
+	my $handle;
+	if(!open($handle, '|-', $sendmail, '-t', '-f', $from)) {
+		return $self->_delivery_failed($report, "Cannot run $sendmail: $!");
+	}
+	my $written = print {$handle} $message;
+	my $closed = close($handle);
+	if(!$written || !$closed) {
+		my $status = $? >> 8;
+		my $error = 'sendmail failed' . ($status ? " with status $status" : '');
+		return $self->_delivery_failed($report, $error);
+	}
+
+	$self->{'_dbh'}->do(
+		"UPDATE reports SET status = 'sent', sent_at = ?, error = NULL WHERE id = ?",
+		undef, time(), $report->{'id'},
+	);
+	return (1, undef);
+}
+
+sub _build_message
+{
+	my ($report, $recipients) = @_;
+
+	my $from = $report->{'from_addr'};
+	my $filename = $report->{'filename'};
+	my $domain = $report->{'domain'};
+	my $report_id = $report->{'report_id'};
 	my $from_domain = _address_domain($from) // 'localhost';
 	my $submitter = _address_domain($report->{'email'}) // $from_domain;
 	my $attachment = encode_base64(decode_base64($report->{'content'}), "\n");
 	my $date = _rfc5322_date(time());
-	my $boundary = sprintf('=_dmarc_%d_%d_%d', time(), $$, int(rand(1_000_000)));
-	my $to_header = join(', ', @to);
+	my $boundary = sprintf('=_dmarc_%d_%d_%06d', time(), $$, int(rand(1_000_000)));
+	my $to_header = join(', ', @$recipients);
 
-	my $message = join('',
+	return join('',
 		"From: $from\n",
 		"To: $to_header\n",
 		"Subject: Report Domain: $domain Submitter: $submitter Report-ID: <$report_id\@$from_domain>\n",
@@ -724,25 +769,6 @@ sub _deliver_report
 		"\n",
 		"--$boundary--\n",
 	);
-
-	local $SIG{'PIPE'} = sub { };
-	my $handle;
-	if(!open($handle, '|-', $sendmail, '-t', '-f', $from)) {
-		return $self->_delivery_failed($report, "Cannot run $sendmail: $!");
-	}
-	my $written = print {$handle} $message;
-	my $closed = close($handle);
-	if(!$written || !$closed) {
-		my $status = $? >> 8;
-		my $error = 'sendmail failed' . ($status ? " with status $status" : '');
-		return $self->_delivery_failed($report, $error);
-	}
-
-	$self->{'_dbh'}->do(
-		"UPDATE reports SET status = 'sent', sent_at = ?, error = NULL WHERE id = ?",
-		undef, time(), $report->{'id'},
-	);
-	return (1, undef);
 }
 
 sub _delivery_failed
@@ -791,21 +817,54 @@ sub _rua_recipients
 {
 	my $rua = shift;
 
+	my %units = (
+		'' => 1,
+		'k' => 1024,
+		'm' => 1024**2,
+		'g' => 1024**3,
+		't' => 1024**4,
+	);
 	my @recipients;
 	my %seen;
 	foreach my $line (split(/\n/, $rua // '')) {
 		foreach my $uri (split(/\s*,\s*(?=mailto:)/i, $line)) {
 			next unless($uri =~ /\Amailto:(.+)\z/i);
 			my $address = $1;
-			$address =~ s/![0-9]+[kmgt]?\z//i;
 			$address =~ s/\?.*\z//;
+			my $limit;
+			if($address =~ /!([0-9]+)([kmgt]?)\z/i) {
+				my ($count, $unit) = ($1, lc($2));
+				$address =~ s/![0-9]+[kmgt]?\z//i;
+				$limit = $count * $units{$unit};
+			}
 			next unless(_valid_address($address));
 			next if($seen{$address}++);
-			push @recipients, $address;
+			push @recipients, {
+				'address' => $address,
+				'limit' => $limit,
+			};
 		}
 	}
 
 	return @recipients;
+}
+
+sub _fit_rua_recipients
+{
+	my ($report, $targets) = @_;
+
+	my @allowed = @$targets;
+	while(@allowed) {
+		my @addresses = map { $_->{'address'} } @allowed;
+		my $size = length(_build_message($report, \@addresses));
+		my @fits = grep {
+			!defined($_->{'limit'}) || $size <= $_->{'limit'}
+		} @allowed;
+		last if(@fits == @allowed);
+		@allowed = @fits;
+	}
+
+	return @allowed;
 }
 
 sub _valid_address
@@ -1075,8 +1134,12 @@ C<count> of how many messages are in the group.
 
 Only domains with a C<mailto:> address in the C<rua> tag of their DMARC record
 get a report.  The size suffix that may follow a reporting address, such as
-C<!10m>, is stripped.  A domain with no usable C<mailto:> address is recorded
-as C<skipped> so its messages are not selected again.
+C<!10m>, sets the maximum size of the report email.  The units C<k>, C<m>,
+C<g> and C<t> are powers of two; without a unit the number is bytes.  The
+limit applies to the complete email message, including headers and base64
+encoding.  A recipient whose limit is smaller than the report email is not
+used.  If no recipient can accept the report, the domain is recorded as
+C<skipped> so its messages are not selected again.
 
 The XML follows Appendix C of RFC 7489.  It includes C<version>, C<fo>,
 C<envelope_from> and the SPF C<scope> element.  The attachment name uses the
@@ -1089,6 +1152,183 @@ address.  The report is saved in SQLite before sending.  If sending fails, the
 report has status C<failed> and is tried again on the next run with the same
 XML, without making a new report for the same messages.  A report that was sent
 has status C<sent>.
+
+=head1 INSTALLATION
+
+These instructions are for Amazon Linux 2 with Sendmail and Perl 5.40.1 on
+C<mail.bandsman.co.uk>.  Run them as a user with C<sudo> access.  Change the
+reporting organization name, email address and sender address if your values
+differ.
+
+=head2 Install OpenDMARC 1.4.1.1
+
+Install the build tools, then build and install OpenDMARC from the 1.4.1.1
+release tag:
+
+	sudo yum install -y gcc make autoconf automake libtool pkgconfig \
+	    sendmail-devel sendmail-cf curl tar
+
+	cd /tmp
+	curl -fsSLO https://github.com/trusteddomainproject/OpenDMARC/archive/refs/tags/rel-opendmarc-1-4-1-1.tar.gz
+	rm -rf OpenDMARC-rel-opendmarc-1-4-1-1
+	tar xzf rel-opendmarc-1-4-1-1.tar.gz
+	cd OpenDMARC-rel-opendmarc-1-4-1-1
+
+	autoreconf -fi
+	./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	    --with-installdir=/usr --with-milter=/usr --with-spf --without-sql-backend
+
+	make -j"$(nproc)"
+	sudo make install
+
+	echo /usr/lib | sudo tee /etc/ld.so.conf.d/opendmarc.conf >/dev/null
+	sudo ldconfig
+	/usr/sbin/opendmarc -V
+
+The release tag is C<rel-opendmarc-1-4-1-1>.  The C<-V> output may show
+C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.
+
+=head2 Install the Perl SQLite dependencies
+
+Use the Perl that reports version 5.40.1.  Do not use the C<yum> packages
+C<perl-DBI> or C<perl-DBD-SQLite>, because they are built for the system Perl.
+
+	PERL=$(command -v perl)
+	$PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
+	curl -fsSL https://cpanmin.us -o /tmp/cpanm
+	sudo $PERL /tmp/cpanm DBI DBD::SQLite
+	$PERL -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+
+If C<$PERL> is a perlbrew Perl owned by your login user, omit C<sudo> for
+C<cpanm> and C<make install>.
+
+=head2 Configure OpenDMARC
+
+Create the OpenDMARC user, directories, history file, configuration file and
+systemd service:
+
+	getent group opendmarc >/dev/null || sudo groupadd -r opendmarc
+	getent passwd opendmarc >/dev/null || sudo useradd -r -g opendmarc \
+	    -d /var/spool/opendmarc -s /sbin/nologin \
+	    -c "OpenDMARC Milter" opendmarc
+
+	sudo install -d -m 0750 -o opendmarc -g opendmarc /var/spool/opendmarc
+	sudo install -d -m 0700 -o root -g root /var/lib/dmarc-reporter
+
+	if ! sudo test -e /var/spool/opendmarc/history.dat; then
+	    sudo install -o opendmarc -g opendmarc -m 0640 \
+	        /dev/null /var/spool/opendmarc/history.dat
+	fi
+
+	sudo tee /etc/opendmarc.conf >/dev/null <<'EOF'
+	AuthservID HOSTNAME
+	HistoryFile /var/spool/opendmarc/history.dat
+	RecordAllMessages false
+	RejectFailures false
+	SPFSelfValidate true
+	Socket inet:8893@localhost
+	Syslog true
+	UMask 007
+	EOF
+	sudo chown root:opendmarc /etc/opendmarc.conf
+	sudo chmod 0640 /etc/opendmarc.conf
+
+	sudo tee /etc/systemd/system/opendmarc.service >/dev/null <<'EOF'
+	[Unit]
+	Description=OpenDMARC milter
+	After=network.target nss-lookup.target syslog.target
+
+	[Service]
+	Type=simple
+	ExecStart=/usr/sbin/opendmarc -f -c /etc/opendmarc.conf
+	User=opendmarc
+	Group=opendmarc
+	Restart=on-failure
+
+	[Install]
+	WantedBy=multi-user.target
+	EOF
+
+	sudo systemctl daemon-reload
+	sudo systemctl enable --now opendmarc
+	sudo systemctl status opendmarc --no-pager
+
+=head2 Add OpenDMARC to Sendmail
+
+Back up C<sendmail.mc>, add the OpenDMARC milter before the first C<MAILER>
+line, rebuild C<sendmail.cf> and restart Sendmail:
+
+	sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
+	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
+	grep -n 'INPUT_MAIL_FILTER' /etc/mail/sendmail.mc
+	sudo make -C /etc/mail
+	sudo systemctl restart sendmail
+	sudo systemctl status sendmail --no-pager
+
+The OpenDMARC line must come after the DKIM filter line.  OpenDMARC needs a
+DKIM milter, such as OpenDKIM, to supply DKIM results.  Without one, reports
+have no DKIM results.
+
+=head2 Deploy Mail-DMARC-Reporter
+
+On your workstation, build the distribution archive and copy it to the mail
+host:
+
+	cd /home/njh/src/njh/Mail-DMARC-Reporter
+	perl Makefile.PL
+	make dist
+	scp Mail-DMARC-Reporter-0.001.tar.gz ec2-user@mail.bandsman.co.uk:/tmp/
+
+Replace C<ec2-user> with your SSH user if it is different.
+
+On C<mail.bandsman.co.uk>, install it for the same Perl 5.40.1:
+
+	PERL=$(command -v perl)
+	cd /tmp
+	tar xzf Mail-DMARC-Reporter-0.001.tar.gz
+	cd Mail-DMARC-Reporter-0.001
+
+	$PERL Makefile.PL
+	make
+	make test
+	sudo make install
+
+	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
+	$PERL -MMail::DMARC::Reporter -e 'print "$Mail::DMARC::Reporter::VERSION\n"'
+
+If C<$PERL> is a perlbrew Perl owned by your login user, omit C<sudo> for
+C<make install>.
+
+Create the cron jobs and test the commands.  Change C<ORG_NAME>,
+C<DMARC_EMAIL> and C<DMARC_FROM> if your real values differ.
+
+	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
+	ORG_NAME='Bandsman'
+	DMARC_EMAIL='dmarc@bandsman.co.uk'
+	DMARC_FROM='dmarc-noreply@bandsman.co.uk'
+
+	sudo tee /etc/cron.d/dmarc-reporter >/dev/null <<EOF
+	SHELL=/bin/sh
+	PATH=/usr/local/bin:/usr/bin:/bin
+	CRON_TZ=UTC
+	*/10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history /var/spool/opendmarc/history.dat --db /var/lib/dmarc-reporter/dmarc.sqlite
+	15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db /var/lib/dmarc-reporter/dmarc.sqlite --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
+	EOF
+	sudo chmod 0644 /etc/cron.d/dmarc-reporter
+
+	sudo $PERL $BIN_DIR/dmarc-import-history \
+	    --history /var/spool/opendmarc/history.dat \
+	    --db /var/lib/dmarc-reporter/dmarc.sqlite
+
+	sudo $PERL $BIN_DIR/dmarc-send-reports --dry-run \
+	    --db /var/lib/dmarc-reporter/dmarc.sqlite \
+	    --org-name "$ORG_NAME" \
+	    --email "$DMARC_EMAIL" \
+	    --from "$DMARC_FROM"
+
+The cron job imports history every 10 minutes.  It sends reports at 00:15 UTC
+for the previous UTC day.  The history file can be empty until OpenDMARC
+processes mail with a DMARC record.
 
 =head1 METHODS
 
@@ -1137,8 +1377,9 @@ C<error>.
 
 =item C<skipped>
 
-Domains with messages in the day but no usable C<mailto:> reporting address.
-Each item has C<domain> and C<reason>.
+Domains with messages in the day but no usable C<mailto:> reporting address,
+or no reporting address whose size limit accepts the report.  Each item has
+C<domain> and C<reason>.
 
 =item C<previews>
 
@@ -1245,8 +1486,31 @@ The C<p> value is mapped to C<none>, C<quarantine> or C<reject>.  An
 unspecified C<sp> uses C<p>, and unspecified C<adkim> and C<aspf> use C<r>.
 A missing or out-of-range C<pct> is reported as C<100>.
 
+=head1 COMPARISON WITH Mail::DMARC
+
+L<Mail::DMARC|https://metacpan.org/pod/Mail::DMARC> is a larger DMARC
+package.  It validates messages, stores and parses aggregate reports, and
+sends reports.  Its report module is
+L<Mail::DMARC::Report|https://metacpan.org/pod/Mail::DMARC::Report>.  It
+stores data in SQLite, MySQL or PostgreSQL.  It needs Perl
+5.36 or later and many CPAN modules for full reporting, such as
+C<DBD::SQLite>, C<XML::LibXML> and C<Email::Sender::Simple>.  It does not
+include a Sendmail milter.  You must call it from another filter or milter.
+
+This module does only the reporting side.  It reads the history file from the
+OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
+needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC, parse
+received reports or use a database server.  It stores data in a local SQLite
+file.
+
+Use C<Mail::DMARC> if you want validation and reporting in one package, or if
+you do not use OpenDMARC.  Use this module if OpenDMARC already checks your
+mail and you only need aggregate reports.
+
 =head1 SEE ALSO
 
+L<Mail::DMARC|https://metacpan.org/pod/Mail::DMARC>,
+L<Mail::DMARC::Report|https://metacpan.org/pod/Mail::DMARC::Report>,
 L<OpenDMARC|https://github.com/trusteddomainproject/OpenDMARC>,
 RFC 7489, C<dmarc-import-history>, C<dmarc-send-reports>.
 

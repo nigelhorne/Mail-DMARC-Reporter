@@ -427,7 +427,9 @@ A missing or out-of-range `pct` is reported as `100`.
 
 [Mail::DMARC](https://metacpan.org/pod/Mail::DMARC) is a larger DMARC
 package.  It validates messages, stores and parses aggregate reports, and
-sends reports.  It stores data in SQLite, MySQL or PostgreSQL.  It needs Perl
+sends reports.  Its report module is
+[Mail::DMARC::Report](https://metacpan.org/pod/Mail::DMARC::Report).  It
+stores data in SQLite, MySQL or PostgreSQL.  It needs Perl
 5.36 or later and many CPAN modules for full reporting, such as
 `DBD::SQLite`, `XML::LibXML` and `Email::Sender::Simple`.  It does not
 include a Sendmail milter.  You must call it from another filter or milter.
@@ -445,6 +447,7 @@ mail and you only need aggregate reports.
 ## See Also
 
 [Mail::DMARC](https://metacpan.org/pod/Mail::DMARC),
+[Mail::DMARC::Report](https://metacpan.org/pod/Mail::DMARC::Report),
 [OpenDMARC](https://github.com/trusteddomainproject/OpenDMARC),
 RFC 7489, `dmarc-import-history`, `dmarc-send-reports`.
 
@@ -457,4 +460,3 @@ Nigel Horne, `<njh at nigelhorne.com>`
 Copyright 2026 Nigel Horne.
 
 GNU General Public License, version 2, as in the `LICENSE` file.
-# Mail-DMARC-Reporter

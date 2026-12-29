@@ -313,6 +313,51 @@ is(scalar(@retried_messages), 3, 'the retried report reached sendmail once');
 like($retried_messages[-1], qr/^Subject: Report Domain: retry\.example /m, 'the sent message is for retry.example');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM report_messages'), 7, 'seven messages are assigned to reports');
 
+# A rua size limit controls which recipients get the report.
+my $limit_db = "$dir/limits.sqlite";
+my $limit_history = "$dir/limits.dat";
+my $limit_out = "$dir/limits.messages";
+$ENV{'FAKE_SENDMAIL_OUT'} = $limit_out;
+my $limit_reporter = Mail::DMARC::Reporter->new(db => $limit_db);
+my $limit_begin = timegm(0, 0, 0, 29, 11, 2026);
+open(my $lfh, '>', $limit_history) or die "Cannot write $limit_history: $!";
+print {$lfh}
+	history_record(
+		job => 'partial1', received => $limit_begin + 100, ip => '192.0.2.20',
+		from => 'partial.example', mfrom => 'partial.example', spf => 0,
+		rua => ['mailto:small@partial.example!1k', 'mailto:ok@partial.example!10m'],
+		dkim => [ ['partial.example', 's', 0] ],
+		align_dkim => 4, align_spf => 4, action => 2,
+	),
+	history_record(
+		job => 'blocked1', received => $limit_begin + 200, ip => '192.0.2.21',
+		from => 'blocked.example', mfrom => 'blocked.example', spf => 0,
+		rua => ['mailto:small@blocked.example!1'],
+		dkim => [ ['blocked.example', 's', 0] ],
+		align_dkim => 4, align_spf => 4, action => 2,
+	);
+close($lfh);
+is($limit_reporter->import_history($limit_history), 2, 'two limit-test messages imported');
+my $limited = $limit_reporter->send_reports(
+	'date' => '2026-12-29', 'org_name' => 'Example Receiver',
+	'email' => 'dmarc@receiver.example', 'from' => 'dmarc-noreply@receiver.example',
+	'sendmail' => $fake,
+);
+is(scalar(@{$limited->{'sent'}}), 1, 'one report sent within the rua limit');
+is($limited->{'sent'}[0]{'domain'}, 'partial.example', 'the fitting domain is sent');
+is($limited->{'sent'}[0]{'recipients'}, 'ok@partial.example', 'recipient over the size limit is not used');
+is(scalar(@{$limited->{'skipped'}}), 1, 'one domain skipped for its size limits');
+is($limited->{'skipped'}[0]{'domain'}, 'blocked.example', 'the blocked domain is skipped');
+like($limited->{'skipped'}[0]{'reason'}, qr/size limit/i, 'the skip reason names the size limit');
+my @limited_messages = messages_in($limit_out);
+is(scalar(@limited_messages), 1, 'the limited report reached sendmail once');
+like($limited_messages[0], qr/^To: ok\@partial\.example$/m, 'To header has only the fitting recipient');
+unlike($limited_messages[0], qr/small\@partial\.example/, 'the too-small recipient is not in the message');
+my $limit_dbh = DBI->connect("dbi:SQLite:dbname=$limit_db", '', '', { 'RaiseError' => 1 });
+is($limit_dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'partial.example'"), 'sent', 'the fitting report has status sent');
+is($limit_dbh->selectrow_array("SELECT status FROM reports WHERE domain = 'blocked.example'"), 'skipped', 'the blocked report has status skipped');
+is($limit_dbh->selectrow_array('SELECT COUNT(*) FROM report_messages'), 2, 'the limit-test messages are assigned to reports');
+
 eval {
 	$reporter->send_reports(
 		'date' => '2026-02-30', 'org_name' => 'Example Receiver',
