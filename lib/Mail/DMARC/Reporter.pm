@@ -1155,10 +1155,10 @@ has status C<sent>.
 
 =head1 INSTALLATION
 
-These instructions are for Amazon Linux 2 with Sendmail and Perl 5.40.1 on
-C<mail.bandsman.co.uk>.  Run them as a user with C<sudo> access.  Change the
-reporting organization name, email address and sender address if your values
-differ.
+These instructions are for Amazon Linux 2 with Sendmail and the system Perl
+5.16.3 on C<mail.bandsman.co.uk>.  Run them as a user with C<sudo> access.
+Change the reporting organization name, email address and sender address if
+your values differ.
 
 =head2 Install OpenDMARC 1.4.1.1
 
@@ -1190,10 +1190,27 @@ C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.
 
 =head2 Install the Perl SQLite dependencies
 
-Use the Perl that reports version 5.40.1.  Do not use the C<yum> packages
-C<perl-DBI> or C<perl-DBD-SQLite>, because they are built for the system Perl.
+C<mail.bandsman.co.uk> uses the Amazon Linux 2 system Perl 5.16.3.  The
+C<perl-DBI> and C<perl-DBD-SQLite> RPMs are built for this Perl and are already
+installed on the host.
 
-	PERL=$(command -v perl)
+Use the C<yum> packages when C<perl> is the system Perl from RPM and the
+package versions match that Perl.  Check this with:
+
+	perl -MConfig -e 'print "$^X $Config{version} $Config{archname}\n"'
+	rpm -qf "$(command -v perl)"
+
+If the output shows C<perl-5.16.3> from an RPM, install or check the modules
+with:
+
+	sudo yum install -y perl-DBI perl-DBD-SQLite
+	perl -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+
+Use C<cpanm> when C<perl> is not the system Perl RPM, or when it is a different
+Perl such as one installed from source or perlbrew.  A C<yum> module built for
+another Perl version will not load.  Install for that Perl with:
+
+	PERL=/path/to/perl
 	$PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
 	curl -fsSL https://cpanmin.us -o /tmp/cpanm
 	sudo $PERL /tmp/cpanm DBI DBD::SQLite
@@ -1281,7 +1298,7 @@ host:
 
 Replace C<ec2-user> with your SSH user if it is different.
 
-On C<mail.bandsman.co.uk>, install it for the same Perl 5.40.1:
+On C<mail.bandsman.co.uk>, install it for the system Perl 5.16.3:
 
 	PERL=$(command -v perl)
 	cd /tmp
@@ -1295,9 +1312,6 @@ On C<mail.bandsman.co.uk>, install it for the same Perl 5.40.1:
 
 	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
 	$PERL -MMail::DMARC::Reporter -e 'print "$Mail::DMARC::Reporter::VERSION\n"'
-
-If C<$PERL> is a perlbrew Perl owned by your login user, omit C<sudo> for
-C<make install>.
 
 Create the cron jobs and test the commands.  Change C<ORG_NAME>,
 C<DMARC_EMAIL> and C<DMARC_FROM> if your real values differ.
