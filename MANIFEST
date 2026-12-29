@@ -1,0 +1,15 @@
+.pod2github-header.md
+.pod2github.yml
+bin/dmarc-import-history
+bin/dmarc-send-reports
+Changes
+cpanfile
+lib/Mail/DMARC/Reporter.pm
+LICENSE
+Makefile.PL
+MANIFEST
+MANIFEST.SKIP
+README.md
+SECURITY.md
+t/import.t
+t/report.t

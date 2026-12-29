@@ -1,0 +1,1263 @@
+package Mail::DMARC::Reporter;
+
+# Receiver-side DMARC reporting without a database server.
+#
+# OpenDMARC can check incoming mail and write one text record per message to
+# its HistoryFile.  With its default RecordAllMessages setting, those records
+# cover exactly the messages whose From: domain published a DMARC record.  This
+# module imports those records into SQLite, turns them into RFC 7489 aggregate
+# reports, and hands each report to sendmail.  It does not check DMARC itself
+# and it does not change how OpenDMARC handles mail.
+
+use strict;
+use warnings;
+
+use Carp qw(croak);
+use DBI;
+use DBD::SQLite;
+use Digest::MD5 qw(md5_hex);
+use Encode qw(encode);
+use Fcntl qw(:flock SEEK_SET);
+use IO::Compress::Gzip qw(gzip $GzipError);
+use MIME::Base64 qw(decode_base64 encode_base64);
+use Socket qw(AF_INET6 inet_pton);
+use Time::Local qw(timegm);
+
+our $VERSION = '0.001';
+
+my %HISTORY_KEYS = map { $_ => 1 } qw(
+	action adkim align_dkim align_spf arc arc_policy aspf dkim from ipaddr job
+	mfrom p pct pdomain policy received reporter rua sp spf
+);
+
+sub new
+{
+	my ($class, %args) = @_;
+
+	my $db = $args{'db'};
+	croak 'db is required' unless(defined($db) && length($db));
+
+	my $self = bless {
+		'db' => $db,
+	}, $class;
+
+	$self->{'_dbh'} = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+		'AutoCommit' => 1,
+		'PrintError' => 0,
+		'RaiseError' => 1,
+	});
+	$self->{'_dbh'}->do('PRAGMA foreign_keys = ON');
+	$self->{'_dbh'}->do('PRAGMA busy_timeout = 5000');
+	$self->_create_schema();
+
+	return $self;
+}
+
+sub _create_schema
+{
+	my $self = shift;
+	my $dbh = $self->{'_dbh'};
+
+	$dbh->do(q{
+		CREATE TABLE IF NOT EXISTS import_state (
+			path TEXT PRIMARY KEY,
+			inode INTEGER NOT NULL,
+			offset INTEGER NOT NULL
+		)
+	});
+
+	$dbh->do(q{
+		CREATE TABLE IF NOT EXISTS messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			job TEXT NOT NULL,
+			reporter TEXT NOT NULL,
+			received INTEGER NOT NULL,
+			ip TEXT NOT NULL,
+			header_from TEXT NOT NULL,
+			envelope_from TEXT,
+			policy_domain TEXT,
+			policy INTEGER,
+			p INTEGER,
+			sp INTEGER,
+			pct INTEGER,
+			adkim INTEGER,
+			aspf INTEGER,
+			rua TEXT,
+			spf INTEGER,
+			align_dkim INTEGER,
+			align_spf INTEGER,
+			action INTEGER,
+			arc INTEGER,
+			arc_policy TEXT,
+			imported_at INTEGER NOT NULL
+		)
+	});
+	$dbh->do('CREATE INDEX IF NOT EXISTS idx_messages_domain_received ON messages(header_from, received)');
+
+	$dbh->do(q{
+		CREATE TABLE IF NOT EXISTS signatures (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+			domain TEXT NOT NULL,
+			selector TEXT,
+			result INTEGER
+		)
+	});
+	$dbh->do('CREATE INDEX IF NOT EXISTS idx_signatures_message ON signatures(message_id)');
+
+	$dbh->do(q{
+		CREATE TABLE IF NOT EXISTS reports (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			domain TEXT NOT NULL,
+			report_id TEXT NOT NULL UNIQUE,
+			period_begin INTEGER NOT NULL,
+			period_end INTEGER NOT NULL,
+			org_name TEXT NOT NULL,
+			email TEXT NOT NULL,
+			from_addr TEXT NOT NULL,
+			recipients TEXT NOT NULL,
+			filename TEXT NOT NULL,
+			content TEXT NOT NULL,
+			status TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			sent_at INTEGER,
+			error TEXT
+		)
+	});
+
+	$dbh->do(q{
+		CREATE TABLE IF NOT EXISTS report_messages (
+			report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+			message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+			PRIMARY KEY(report_id, message_id)
+		)
+	});
+	$dbh->do('CREATE INDEX IF NOT EXISTS idx_report_messages_message ON report_messages(message_id)');
+
+	return;
+}
+
+sub import_history
+{
+	my ($self, $path) = @_;
+
+	croak 'history path is required' unless(defined($path) && length($path));
+
+	open(my $fh, '<', $path) or croak "Cannot open $path: $!";
+	flock($fh, LOCK_SH) or croak "Cannot lock $path: $!";
+
+	my @stat = stat($fh);
+	my ($ino, $size) = @stat[1, 7];
+	my $state = $self->{'_dbh'}->selectrow_hashref(
+		'SELECT inode, offset FROM import_state WHERE path = ?',
+		undef, $path,
+	);
+
+	my $start = 0;
+	if($state && $state->{'inode'} == $ino && $state->{'offset'} >= 0 && $state->{'offset'} <= $size) {
+		$start = $state->{'offset'};
+	}
+	seek($fh, $start, SEEK_SET) or croak "Cannot seek $path: $!";
+
+	my $dbh = $self->{'_dbh'};
+	my $record;
+	my $count = 0;
+	my $last_complete = $start;
+	my $record_start;
+	my $incomplete = 0;
+
+	$dbh->begin_work();
+	my $ok = eval {
+		while(my $line = <$fh>) {
+			my $line_start = tell($fh) - length($line);
+			unless($line =~ /\n\z/) {
+				# A writer died part-way through a record.  Leave the
+				# whole record to be read next time.
+				$incomplete = 1;
+				last;
+			}
+			my $next = tell($fh);
+			$line =~ s/\r?\n\z//;
+			next if($line =~ /\A\s/);
+			next unless(length($line));
+
+			my ($key, $rest) = $line =~ /\A(\S+)(?:\s+(.*))?\z/;
+			next unless(defined($key));
+
+			if($key eq 'job') {
+				if($record && defined($record->{'job'})) {
+					$count++ if($self->_insert_record($record));
+					undef $record;
+				}
+				$record_start = $line_start;
+			}
+
+			$record ||= {};
+			if($key eq 'dkim') {
+				my ($domain, $selector, $result) = split(/\s+/, $rest // '');
+				if(defined($domain) && length($domain)) {
+					push @{$record->{'dkim'}}, {
+						'domain' => $domain,
+						'selector' => $selector,
+						'result' => $result,
+					};
+				}
+			} elsif($key eq 'rua') {
+				push @{$record->{'rua'}}, $rest
+					if(defined($rest) && length($rest) && $rest ne '-');
+			} elsif($key eq 'arc_policy') {
+				$record->{'arc_policy'} = $rest // '';
+			} elsif($HISTORY_KEYS{$key}) {
+				$record->{$key} = $rest // '';
+			}
+
+			$last_complete = $next;
+		}
+
+		if($incomplete) {
+			# Do not import a record whose last line has not arrived.
+			$last_complete = $record_start if(defined($record_start) && $record_start >= $start);
+		} elsif($record && defined($record->{'job'})) {
+			$count++ if($self->_insert_record($record));
+		}
+
+		$dbh->do(q{
+			INSERT OR REPLACE INTO import_state (path, inode, offset) VALUES (?, ?, ?)
+		}, undef, $path, $ino, $last_complete);
+		$dbh->commit();
+		1;
+	};
+	if(!$ok) {
+		my $error = $@ || 'Cannot import history';
+		eval { $dbh->rollback(); };
+		close($fh);
+		die $error;
+	}
+
+	close($fh);
+	return $count;
+}
+
+sub _insert_record
+{
+	my ($self, $record) = @_;
+
+	my $job = _clean_text($record->{'job'});
+	return 0 unless(defined($job) && length($job));
+
+	my $domain = _clean_domain($record->{'from'});
+	return 0 unless(defined($domain));
+
+	my $ip = _clean_text($record->{'ipaddr'});
+	return 0 unless(defined($ip) && $ip =~ /\A[0-9A-Fa-f:.]+\z/);
+
+	my $received = _int_value($record->{'received'});
+	return 0 unless(defined($received));
+
+	my $reporter = _clean_text($record->{'reporter'}) // '';
+	my $envelope_from = _clean_domain($record->{'mfrom'});
+	my $policy_domain = _clean_domain($record->{'pdomain'});
+	my $rua = join("\n", @{$record->{'rua'} || []});
+	my $now = time();
+
+	my $dbh = $self->{'_dbh'};
+	$dbh->do(q{
+		INSERT INTO messages (
+			job, reporter, received, ip, header_from, envelope_from,
+			policy_domain, policy, p, sp, pct, adkim, aspf, rua, spf,
+			align_dkim, align_spf, action, arc, arc_policy, imported_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	}, undef,
+		$job, $reporter, $received, $ip, $domain, $envelope_from,
+		$policy_domain, _int_value($record->{'policy'}),
+		_int_value($record->{'p'}), _int_value($record->{'sp'}),
+		_int_value($record->{'pct'}), _int_value($record->{'adkim'}),
+		_int_value($record->{'aspf'}), $rua, _int_value($record->{'spf'}),
+		_int_value($record->{'align_dkim'}), _int_value($record->{'align_spf'}),
+		_int_value($record->{'action'}), _int_value($record->{'arc'}),
+		$record->{'arc_policy'} // '', $now,
+	);
+
+	my ($id) = $dbh->selectrow_array('SELECT last_insert_rowid()');
+	my $sth = $dbh->prepare('INSERT INTO signatures (message_id, domain, selector, result) VALUES (?, ?, ?, ?)');
+	foreach my $signature (@{$record->{'dkim'} || []}) {
+		my $signature_domain = _clean_domain($signature->{'domain'});
+		next unless(defined($signature_domain));
+		my $selector = _clean_text($signature->{'selector'});
+		$selector = '' if(!defined($selector) || $selector eq '-');
+		$sth->execute($id, $signature_domain, $selector, _int_value($signature->{'result'}));
+	}
+	$sth->finish();
+
+	return 1;
+}
+
+sub pending_reports
+{
+	my $self = shift;
+
+	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
+		SELECT * FROM reports WHERE status IN ('pending', 'failed') ORDER BY id
+	}, { 'Slice' => {} });
+
+	return @$rows;
+}
+
+sub send_reports
+{
+	my ($self, %args) = @_;
+
+	my $date = defined($args{'date'}) ? $args{'date'} : _yesterday_utc();
+	my ($begin, $end) = _day_bounds($date);
+
+	my $org_name = $args{'org_name'};
+	my $email = $args{'email'};
+	my $from = defined($args{'from'}) ? $args{'from'} : $email;
+	my $sendmail = defined($args{'sendmail'}) ? $args{'sendmail'} : '/usr/sbin/sendmail';
+	my $dry_run = $args{'dry_run'} ? 1 : 0;
+
+	_check_header_text('org_name', $org_name);
+	_check_header_text('email', $email);
+	croak "email is not a valid address: $email" unless(_valid_address($email));
+	_check_header_text('from', $from);
+	croak "from is not a valid address: $from" unless(_valid_address($from));
+	_check_header_text('sendmail', $sendmail);
+
+	my %result = (
+		'sent' => [],
+		'failed' => [],
+		'skipped' => [],
+		'previews' => [],
+	);
+
+	if(!$dry_run) {
+		foreach my $report ($self->pending_reports()) {
+			my ($ok, $error) = $self->_deliver_report($report, $sendmail);
+			if($ok) {
+				push @{$result{'sent'}}, {
+					'domain' => $report->{'domain'},
+					'report_id' => $report->{'report_id'},
+					'recipients' => $report->{'recipients'},
+					'retried' => 1,
+				};
+			} else {
+				push @{$result{'failed'}}, {
+					'domain' => $report->{'domain'},
+					'report_id' => $report->{'report_id'},
+					'error' => $error,
+				};
+			}
+		}
+	}
+
+	foreach my $domain ($self->_domains_with_unreported($begin, $end)) {
+		my @messages = $self->_messages_for_domain($domain, $begin, $end);
+		next unless(@messages);
+
+		my $latest = (sort {
+			$a->{'received'} <=> $b->{'received'} || $a->{'id'} <=> $b->{'id'}
+		} @messages)[-1];
+
+		my @recipients = _rua_recipients($latest->{'rua'});
+		my $message_ids = [ map { $_->{'id'} } @messages ];
+
+		if(!@recipients) {
+			my $reason = 'no mailto rua in DMARC record';
+			push @{$result{'skipped'}}, {
+				'domain' => $domain,
+				'reason' => $reason,
+			};
+			if(!$dry_run) {
+				my $report = {
+					'domain' => $domain,
+					'report_id' => _new_report_id($domain, $begin, $end),
+					'period_begin' => $begin,
+					'period_end' => $end,
+					'org_name' => $org_name,
+					'email' => $email,
+					'from_addr' => $from,
+					'recipients' => '',
+					'filename' => '',
+					'content' => '',
+				};
+				$self->_store_report($report, $message_ids, 'skipped', $reason);
+			}
+			next;
+		}
+
+		my $report = $self->_build_report(
+			$domain, $begin, $end, $org_name, $email, $from, $latest, \@messages,
+		);
+		$report->{'recipients'} = join(', ', @recipients);
+
+		if($dry_run) {
+			push @{$result{'previews'}}, $report;
+			next;
+		}
+
+		$self->_store_report($report, $message_ids, 'pending', undef);
+		my ($ok, $error) = $self->_deliver_report($report, $sendmail);
+		if($ok) {
+			push @{$result{'sent'}}, {
+				'domain' => $domain,
+				'report_id' => $report->{'report_id'},
+				'recipients' => $report->{'recipients'},
+				'message_count' => $report->{'message_count'},
+			};
+		} else {
+			push @{$result{'failed'}}, {
+				'domain' => $domain,
+				'report_id' => $report->{'report_id'},
+				'error' => $error,
+			};
+		}
+	}
+
+	return \%result;
+}
+
+sub _domains_with_unreported
+{
+	my ($self, $begin, $end) = @_;
+
+	my $rows = $self->{'_dbh'}->selectcol_arrayref(q{
+		SELECT DISTINCT m.header_from
+		FROM messages m
+		WHERE m.received >= ? AND m.received < ?
+			AND NOT EXISTS (
+				SELECT 1 FROM report_messages rm WHERE rm.message_id = m.id
+			)
+		ORDER BY m.header_from
+	}, undef, $begin, $end);
+
+	return @$rows;
+}
+
+sub _messages_for_domain
+{
+	my ($self, $domain, $begin, $end) = @_;
+
+	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
+		SELECT m.*
+		FROM messages m
+		WHERE m.header_from = ? AND m.received >= ? AND m.received < ?
+			AND NOT EXISTS (
+				SELECT 1 FROM report_messages rm WHERE rm.message_id = m.id
+			)
+		ORDER BY m.id
+	}, { 'Slice' => {} }, $domain, $begin, $end);
+
+	return @$rows;
+}
+
+sub _signatures_for
+{
+	my ($self, $message_id) = @_;
+
+	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
+		SELECT domain, selector, result
+		FROM signatures
+		WHERE message_id = ?
+		ORDER BY domain, selector, result, id
+	}, { 'Slice' => {} }, $message_id);
+
+	return @$rows;
+}
+
+sub _build_report
+{
+	my ($self, $domain, $begin, $end, $org_name, $email, $from, $latest, $messages) = @_;
+
+	my $report_id = _new_report_id($domain, $begin, $end);
+	my $xml = $self->_build_xml($domain, $begin, $end, $org_name, $email, $report_id, $latest, $messages);
+	my $receiver = _address_domain($email) // _address_domain($from) // 'localhost';
+
+	my $bytes = encode('UTF-8', $xml);
+	my $gz;
+	gzip \$bytes => \$gz or croak "Cannot compress report: $GzipError";
+
+	return {
+		'domain' => $domain,
+		'report_id' => $report_id,
+		'period_begin' => $begin,
+		'period_end' => $end,
+		'org_name' => $org_name,
+		'email' => $email,
+		'from_addr' => $from,
+		'recipients' => '',
+		'filename' => "$receiver!$domain!$begin!$end.xml.gz",
+		'content' => encode_base64($gz, ''),
+		'xml' => $xml,
+		'message_count' => scalar(@$messages),
+	};
+}
+
+sub _build_xml
+{
+	my ($self, $domain, $begin, $end, $org_name, $email, $report_id, $latest, $messages) = @_;
+
+	my $p = _policy_name($latest->{'p'});
+	my $sp = _sp_policy_name($latest->{'sp'}, $p);
+	my $adkim = _alignment_name($latest->{'adkim'});
+	my $aspf = _alignment_name($latest->{'aspf'});
+	my $pct = (defined($latest->{'pct'}) && $latest->{'pct'} =~ /\A\d+\z/ && $latest->{'pct'} <= 100)
+		? $latest->{'pct'} : 100;
+
+	my @records = $self->_group_messages($messages);
+
+	my $xml = qq{<?xml version="1.0" encoding="UTF-8"?>\n};
+	$xml .= qq{<feedback>\n};
+	$xml .= _element(1, 'version', '1.0');
+	$xml .= qq{  <report_metadata>\n};
+	$xml .= _element(2, 'org_name', $org_name);
+	$xml .= _element(2, 'email', $email);
+	$xml .= _element(2, 'report_id', $report_id);
+	$xml .= qq{    <date_range>\n};
+	$xml .= _element(3, 'begin', $begin);
+	$xml .= _element(3, 'end', $end);
+	$xml .= qq{    </date_range>\n};
+	$xml .= qq{  </report_metadata>\n};
+	$xml .= qq{  <policy_published>\n};
+	$xml .= _element(2, 'domain', $domain);
+	$xml .= _element(2, 'adkim', $adkim);
+	$xml .= _element(2, 'aspf', $aspf);
+	$xml .= _element(2, 'p', $p);
+	$xml .= _element(2, 'sp', $sp);
+	$xml .= _element(2, 'pct', $pct);
+	$xml .= _element(2, 'fo', '0');
+	$xml .= qq{  </policy_published>\n};
+
+	foreach my $record (@records) {
+		my $spf_domain = length($record->{'envelope_from'})
+			? $record->{'envelope_from'} : $record->{'header_from'};
+
+		$xml .= qq{  <record>\n};
+		$xml .= qq{    <row>\n};
+		$xml .= _element(3, 'source_ip', $record->{'source_ip'});
+		$xml .= _element(3, 'count', $record->{'count'});
+		$xml .= qq{      <policy_evaluated>\n};
+		$xml .= _element(4, 'disposition', $record->{'disposition'});
+		$xml .= _element(4, 'dkim', $record->{'dkim'});
+		$xml .= _element(4, 'spf', $record->{'spf'});
+		$xml .= qq{      </policy_evaluated>\n};
+		$xml .= qq{    </row>\n};
+		$xml .= qq{    <identifiers>\n};
+		$xml .= _element(3, 'envelope_from', $record->{'envelope_from'});
+		$xml .= _element(3, 'header_from', $record->{'header_from'});
+		$xml .= qq{    </identifiers>\n};
+		$xml .= qq{    <auth_results>\n};
+
+		foreach my $signature (@{$record->{'signatures'} || []}) {
+			$xml .= qq{      <dkim>\n};
+			$xml .= _element(4, 'domain', $signature->{'domain'});
+			$xml .= _element(4, 'selector', $signature->{'selector'})
+				if(length($signature->{'selector'}));
+			$xml .= _element(4, 'result', $signature->{'result'});
+			$xml .= qq{      </dkim>\n};
+		}
+
+		$xml .= qq{      <spf>\n};
+		$xml .= _element(4, 'domain', $spf_domain);
+		$xml .= _element(4, 'scope', 'mfrom');
+		$xml .= _element(4, 'result', $record->{'spf_result'});
+		$xml .= qq{      </spf>\n};
+		$xml .= qq{    </auth_results>\n};
+		$xml .= qq{  </record>\n};
+	}
+
+	$xml .= qq{</feedback>\n};
+
+	return $xml;
+}
+
+sub _group_messages
+{
+	my ($self, $messages) = @_;
+
+	my %groups;
+
+	foreach my $message (@$messages) {
+		my @signatures = map {
+			{
+				'domain' => $_->{'domain'},
+				'selector' => $_->{'selector'} // '',
+				'result' => _dkim_result($_->{'result'}),
+			}
+		} sort {
+			($a->{'domain'} // '') cmp ($b->{'domain'} // '')
+				|| ($a->{'selector'} // '') cmp ($b->{'selector'} // '')
+				|| ($a->{'result'} // -1) <=> ($b->{'result'} // -1)
+		} $self->_signatures_for($message->{'id'});
+
+		my $disposition = _disposition($message->{'action'});
+		my $dkim = _pass_fail($message->{'align_dkim'});
+		my $spf = _pass_fail($message->{'align_spf'});
+		my $header_from = $message->{'header_from'} // '';
+		my $envelope_from = $message->{'envelope_from'} // '';
+		my $spf_result = _spf_result($message->{'spf'});
+		my $source_ip = _normalize_ip($message->{'ip'});
+
+		my $key = join("\x1f",
+			$source_ip, $disposition, $dkim, $spf,
+			$header_from, $envelope_from, $spf_result,
+			map { join("\x1e", $_->{'domain'}, $_->{'selector'}, $_->{'result'}) } @signatures,
+		);
+
+		if(!exists($groups{$key})) {
+			$groups{$key} = {
+				'key' => $key,
+				'count' => 0,
+				'source_ip' => $source_ip,
+				'disposition' => $disposition,
+				'dkim' => $dkim,
+				'spf' => $spf,
+				'header_from' => $header_from,
+				'envelope_from' => $envelope_from,
+				'spf_result' => $spf_result,
+				'signatures' => \@signatures,
+			};
+		}
+		$groups{$key}{'count'}++;
+	}
+
+	return sort {
+		$a->{'source_ip'} cmp $b->{'source_ip'} || $a->{'key'} cmp $b->{'key'}
+	} values %groups;
+}
+
+sub _store_report
+{
+	my ($self, $report, $message_ids, $status, $error) = @_;
+
+	my $dbh = $self->{'_dbh'};
+	$dbh->begin_work();
+	my $ok = eval {
+		$dbh->do(q{
+			INSERT INTO reports (
+				domain, report_id, period_begin, period_end, org_name, email,
+				from_addr, recipients, filename, content, status, created_at,
+				sent_at, error
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		}, undef,
+			$report->{'domain'}, $report->{'report_id'},
+			$report->{'period_begin'}, $report->{'period_end'},
+			$report->{'org_name'}, $report->{'email'}, $report->{'from_addr'},
+			$report->{'recipients'} // '', $report->{'filename'} // '',
+			$report->{'content'} // '', $status, time(), undef, $error,
+		);
+		my ($id) = $dbh->selectrow_array('SELECT last_insert_rowid()');
+		my $sth = $dbh->prepare('INSERT INTO report_messages (report_id, message_id) VALUES (?, ?)');
+		foreach my $message_id (@$message_ids) {
+			$sth->execute($id, $message_id);
+		}
+		$sth->finish();
+
+		$report->{'id'} = $id;
+		$report->{'status'} = $status;
+		$dbh->commit();
+		1;
+	};
+	if(!$ok) {
+		my $store_error = $@ || 'Cannot store report';
+		eval { $dbh->rollback(); };
+		die $store_error;
+	}
+
+	return $report->{'id'};
+}
+
+sub _deliver_report
+{
+	my ($self, $report, $sendmail) = @_;
+
+	return (0, 'Report has no ID') unless(defined($report->{'id'}));
+	return (0, 'Report has no content') unless(defined($report->{'content'}) && length($report->{'content'}));
+
+	my @to;
+	foreach my $recipient (split(/,\s*/, $report->{'recipients'} // '')) {
+		return (0, "Invalid recipient: $recipient") unless(_valid_address($recipient));
+		push @to, $recipient;
+	}
+	return (0, 'Report has no recipients') unless(@to);
+
+	my $from = $report->{'from_addr'};
+	my $filename = $report->{'filename'};
+	my $domain = $report->{'domain'};
+	my $report_id = $report->{'report_id'};
+	foreach my $value ($from, $filename, $domain, $report_id) {
+		return (0, 'Report has an invalid header value')
+			if(!defined($value) || $value =~ /[\x00-\x1f\x7f]/ || $value eq '' || $value =~ /\A-/);
+	}
+
+	my $from_domain = _address_domain($from) // 'localhost';
+	my $submitter = _address_domain($report->{'email'}) // $from_domain;
+	my $attachment = encode_base64(decode_base64($report->{'content'}), "\n");
+	my $date = _rfc5322_date(time());
+	my $boundary = sprintf('=_dmarc_%d_%d_%d', time(), $$, int(rand(1_000_000)));
+	my $to_header = join(', ', @to);
+
+	my $message = join('',
+		"From: $from\n",
+		"To: $to_header\n",
+		"Subject: Report Domain: $domain Submitter: $submitter Report-ID: <$report_id\@$from_domain>\n",
+		"Date: $date\n",
+		"Message-ID: <$report_id\@$from_domain>\n",
+		"Auto-Submitted: auto-generated\n",
+		"MIME-Version: 1.0\n",
+		"Content-Type: multipart/mixed; boundary=\"$boundary\"\n",
+		"\n",
+		"This is a MIME-encapsulated message.\n",
+		"\n",
+		"--$boundary\n",
+		"Content-Type: text/plain; charset=utf-8\n",
+		"Content-Transfer-Encoding: 8bit\n",
+		"\n",
+		"This is a DMARC aggregate report for $domain\n",
+		"generated at $date\n",
+		"\n",
+		"--$boundary\n",
+		"Content-Type: application/gzip; name=\"$filename\"\n",
+		"Content-Disposition: attachment; filename=\"$filename\"\n",
+		"Content-Transfer-Encoding: base64\n",
+		"\n",
+		$attachment,
+		"\n",
+		"--$boundary--\n",
+	);
+
+	local $SIG{'PIPE'} = sub { };
+	my $handle;
+	if(!open($handle, '|-', $sendmail, '-t', '-f', $from)) {
+		return $self->_delivery_failed($report, "Cannot run $sendmail: $!");
+	}
+	my $written = print {$handle} $message;
+	my $closed = close($handle);
+	if(!$written || !$closed) {
+		my $status = $? >> 8;
+		my $error = 'sendmail failed' . ($status ? " with status $status" : '');
+		return $self->_delivery_failed($report, $error);
+	}
+
+	$self->{'_dbh'}->do(
+		"UPDATE reports SET status = 'sent', sent_at = ?, error = NULL WHERE id = ?",
+		undef, time(), $report->{'id'},
+	);
+	return (1, undef);
+}
+
+sub _delivery_failed
+{
+	my ($self, $report, $error) = @_;
+
+	$self->{'_dbh'}->do(
+		"UPDATE reports SET status = 'failed', error = ? WHERE id = ?",
+		undef, $error, $report->{'id'},
+	);
+
+	return (0, $error);
+}
+
+sub _day_bounds
+{
+	my $date = shift;
+
+	my ($year, $month, $day) = $date =~ /\A(\d{4})-(\d{2})-(\d{2})\z/
+		or croak "date must be YYYY-MM-DD: $date";
+
+	my $begin = eval { timegm(0, 0, 0, $day, $month - 1, $year - 1900) };
+	croak "Invalid date: $date" if($@ || !defined($begin));
+	my @check = gmtime($begin);
+	croak "Invalid date: $date"
+		unless($check[5] + 1900 == $year && $check[4] + 1 == $month && $check[3] == $day);
+
+	return ($begin, $begin + 86400);
+}
+
+sub _yesterday_utc
+{
+	my @then = gmtime(time() - 86400);
+
+	return sprintf('%04d-%02d-%02d', $then[5] + 1900, $then[4] + 1, $then[3]);
+}
+
+sub _new_report_id
+{
+	my ($domain, $begin, $end) = @_;
+
+	return sprintf('%d-%d-%s', $begin, $end, substr(md5_hex(join(':', $domain, $begin, $end, time(), $$, rand())), 0, 16));
+}
+
+sub _rua_recipients
+{
+	my $rua = shift;
+
+	my @recipients;
+	my %seen;
+	foreach my $line (split(/\n/, $rua // '')) {
+		foreach my $uri (split(/\s*,\s*(?=mailto:)/i, $line)) {
+			next unless($uri =~ /\Amailto:(.+)\z/i);
+			my $address = $1;
+			$address =~ s/![0-9]+[kmgt]?\z//i;
+			$address =~ s/\?.*\z//;
+			next unless(_valid_address($address));
+			next if($seen{$address}++);
+			push @recipients, $address;
+		}
+	}
+
+	return @recipients;
+}
+
+sub _valid_address
+{
+	my $address = shift;
+
+	return 0 unless(defined($address) && length($address));
+	return 0 if($address =~ /[\x00-\x1f\x7f,\s<>"()\[\]\\]/);
+	return 0 if($address =~ /\A-/);
+	return 0 unless($address =~ /\A[^\@]+\@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/);
+
+	return 1;
+}
+
+sub _address_domain
+{
+	my $address = shift;
+
+	return undef unless(defined($address));
+	my ($local, $domain) = $address =~ /\A(.+)\@([^\@]+)\z/;
+	return undef unless(defined($domain) && length($domain));
+
+	return lc($domain);
+}
+
+sub _check_header_text
+{
+	my ($name, $value) = @_;
+
+	croak "$name is required" unless(defined($value) && length($value));
+	croak "$name contains a control character" if($value =~ /[\x00-\x1f\x7f]/);
+
+	return;
+}
+
+sub _rfc5322_date
+{
+	my $epoch = shift;
+
+	my @then = gmtime($epoch);
+	my @days = qw(Sun Mon Tue Wed Thu Fri Sat);
+	my @months = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
+
+	return sprintf('%s, %02d %s %04d %02d:%02d:%02d +0000',
+		$days[$then[6]], $then[3], $months[$then[4]], $then[5] + 1900,
+		$then[2], $then[1], $then[0]);
+}
+
+sub _disposition
+{
+	my $action = shift;
+
+	return 'reject' if(defined($action) && ($action == 0 || $action == 1));
+	return 'quarantine' if(defined($action) && $action == 4);
+
+	return 'none';
+}
+
+sub _pass_fail
+{
+	my $alignment = shift;
+
+	return (defined($alignment) && $alignment == 4) ? 'pass' : 'fail';
+}
+
+sub _policy_name
+{
+	my ($value, $fallback) = @_;
+
+	$fallback //= 'none';
+	return $fallback if(!defined($value) || $value eq '');
+
+	my $character = ($value =~ /\A-?\d+\z/) ? chr($value) : lc($value);
+	$character = substr($character, 0, 1);
+	return 'none' if($character eq 'n');
+	return 'quarantine' if($character eq 'q');
+	return 'reject' if($character eq 'r');
+
+	return $fallback;
+}
+
+sub _sp_policy_name
+{
+	my ($value, $fallback) = @_;
+
+	return $fallback if(!defined($value) || $value eq '' || ($value =~ /\A-?\d+\z/ && $value == 0));
+
+	return _policy_name($value, $fallback);
+}
+
+sub _alignment_name
+{
+	my $value = shift;
+
+	return 'r' if(!defined($value) || $value eq '');
+	my $character = ($value =~ /\A-?\d+\z/) ? chr($value) : lc($value);
+
+	return substr($character, 0, 1) eq 's' ? 's' : 'r';
+}
+
+sub _spf_result
+{
+	my $code = shift;
+
+	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
+	my %map = (
+		0 => 'pass', 2 => 'softfail', 3 => 'neutral', 4 => 'temperror',
+		5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'fail',
+		9 => 'permerror', 10 => 'pass', 12 => 'fail',
+	);
+
+	return $map{$code} // 'none';
+}
+
+sub _dkim_result
+{
+	my $code = shift;
+
+	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
+	my %map = (
+		0 => 'pass', 2 => 'fail', 3 => 'neutral', 4 => 'temperror',
+		5 => 'permerror', 6 => 'none', 7 => 'fail', 8 => 'policy',
+		9 => 'permerror', 10 => 'pass', 12 => 'fail',
+	);
+
+	return $map{$code} // 'none';
+}
+
+sub _normalize_ip
+{
+	my $ip = shift;
+
+	return '' unless(defined($ip) && length($ip));
+	if($ip =~ /:/ && $ip !~ /%/) {
+		my $packed = eval { inet_pton(AF_INET6, $ip) };
+		if(defined($packed) && length($packed) == 16) {
+			return join(':', map { sprintf('%04x', $_) } unpack('n8', $packed));
+		}
+	}
+
+	return $ip;
+}
+
+sub _element
+{
+	my ($indent, $name, $value) = @_;
+
+	return ('  ' x $indent) . "<$name>" . _xml_escape($value) . "</$name>\n";
+}
+
+sub _xml_escape
+{
+	my $text = shift;
+
+	$text = '' unless(defined($text));
+	$text =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	$text =~ s/&/&amp;/g;
+	$text =~ s/</&lt;/g;
+	$text =~ s/>/&gt;/g;
+	$text =~ s/"/&quot;/g;
+	$text =~ s/'/&apos;/g;
+
+	return $text;
+}
+
+sub _clean_domain
+{
+	my $domain = shift;
+
+	return undef unless(defined($domain));
+	$domain = _clean_text($domain);
+	return undef unless(defined($domain) && length($domain));
+	$domain = lc($domain);
+	$domain =~ s/\.\z//;
+	return undef if(length($domain) > 253);
+	return undef unless($domain =~ /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\z/);
+
+	return $domain;
+}
+
+sub _clean_text
+{
+	my $text = shift;
+
+	return undef unless(defined($text));
+	$text =~ s/\A\s+//;
+	$text =~ s/\s+\z//;
+	$text =~ s/[\x00-\x1f\x7f]/ /g;
+
+	return $text;
+}
+
+sub _int_value
+{
+	my $value = shift;
+
+	return undef unless(defined($value));
+	$value =~ s/\A\s+//;
+	$value =~ s/\s+\z//;
+	return undef unless($value =~ /\A-?\d+\z/);
+
+	return 0 + $value;
+}
+
+1;
+
+__END__
+
+=head1 NAME
+
+Mail::DMARC::Reporter - create and send DMARC aggregate reports from OpenDMARC history
+
+=head1 SYNOPSIS
+
+	use Mail::DMARC::Reporter;
+
+	my $reporter = Mail::DMARC::Reporter->new(
+		db => '/var/lib/dmarc-reporter/dmarc.sqlite',
+	);
+
+	my $imported = $reporter->import_history('/var/spool/opendmarc/history.dat');
+
+	my $result = $reporter->send_reports(
+		date => '2026-12-28',
+		org_name => 'Example Receiver',
+		email => 'dmarc@receiver.example',
+		from => 'dmarc-noreply@receiver.example',
+		sendmail => '/usr/sbin/sendmail',
+	);
+
+=head1 DESCRIPTION
+
+This module is the receiving side of DMARC reporting.  It reads the flat
+history file written by L<OpenDMARC|https://github.com/trusteddomainproject/OpenDMARC>,
+stores the messages in SQLite, builds RFC 7489 aggregate reports, and sends
+them to the reporting addresses in the sending domain's DMARC record.
+
+It does not check DMARC itself and it does not reject or quarantine mail.
+OpenDMARC does that.  It needs SPF and DKIM results, from its own SPF support
+and from an upstream DKIM check such as OpenDKIM.  Configure OpenDMARC with a
+C<HistoryFile>.  The default C<RecordAllMessages> setting records only messages
+whose C<From:> domain published a DMARC record, which is what this module
+needs.  Then add the
+OpenDMARC milter to Sendmail and start it, and run the two programs in this
+distribution from cron:
+
+	dmarc-import-history --history /var/spool/opendmarc/history.dat \
+		--db /var/lib/dmarc-reporter/dmarc.sqlite
+
+	dmarc-send-reports --db /var/lib/dmarc-reporter/dmarc.sqlite \
+		--org-name 'Example Receiver' --email dmarc@receiver.example \
+		--from dmarc-noreply@receiver.example
+
+The importer remembers the inode and byte offset of the history file in
+SQLite, so each line is imported once.  If the file is truncated or replaced,
+it starts again from the beginning.  A trailing line without a newline is left
+for the next run.  A message record is imported only when it has a valid
+C<From:> domain, source address and receipt time; messages for domains with no
+DMARC record are normally never written by OpenDMARC.
+
+Reports cover one UTC day.  The day starts at 00:00:00 UTC and ends at the next
+00:00:00 UTC.  By default the day is yesterday in UTC.  Only messages that have
+not been used in an earlier report are selected.  Messages are grouped into
+records by source address, disposition, DKIM and SPF alignment, C<header_from>,
+C<envelope_from>, SPF result and DKIM signature results.  Each record has a
+C<count> of how many messages are in the group.
+
+Only domains with a C<mailto:> address in the C<rua> tag of their DMARC record
+get a report.  The size suffix that may follow a reporting address, such as
+C<!10m>, is stripped.  A domain with no usable C<mailto:> address is recorded
+as C<skipped> so its messages are not selected again.
+
+The XML follows Appendix C of RFC 7489.  It includes C<version>, C<fo>,
+C<envelope_from> and the SPF C<scope> element.  The attachment name uses the
+RFC 7489 form C<receiver!policy-domain!begin!end.xml.gz>, and the Subject
+C<Report-ID> is a message identifier.
+
+Reports are sent as an email with a gzip-compressed XML attachment.  The
+message is handed to sendmail with C<-t -f> and the configured C<from>
+address.  The report is saved in SQLite before sending.  If sending fails, the
+report has status C<failed> and is tried again on the next run with the same
+XML, without making a new report for the same messages.  A report that was sent
+has status C<sent>.
+
+=head1 METHODS
+
+=head2 new
+
+	my $reporter = Mail::DMARC::Reporter->new(db => $path);
+
+Opens or creates the SQLite database at C<$path>, creates the tables if they
+do not exist, and returns the object.  C<db> is required.  C<:memory:> is
+accepted for a temporary database.
+
+=head2 import_history
+
+	my $count = $reporter->import_history($path);
+
+Reads new records from the OpenDMARC history file at C<$path> and stores them.
+Returns the number of message records imported.  Unknown history keys are
+ignored.  Records without a valid C<From:> domain, source address, receipt
+time or job identifier are ignored.  The file is read under a shared lock.
+
+=head2 pending_reports
+
+	my @reports = $reporter->pending_reports();
+
+Returns the rows for reports with status C<pending> or C<failed>, oldest
+first.  Each row is a hash reference with the columns of the C<reports> table.
+
+=head2 send_reports
+
+	my $result = $reporter->send_reports(%args);
+
+Retries pending and failed reports, then builds and sends reports for the
+selected UTC day.  Returns a hash reference with these keys:
+
+=over 4
+
+=item C<sent>
+
+Reports sent in this run, including retried reports.  Each item has C<domain>,
+C<report_id> and C<recipients>, and C<message_count> for a new report.
+
+=item C<failed>
+
+Reports that could not be sent.  Each item has C<domain>, C<report_id> and
+C<error>.
+
+=item C<skipped>
+
+Domains with messages in the day but no usable C<mailto:> reporting address.
+Each item has C<domain> and C<reason>.
+
+=item C<previews>
+
+Reports generated by a dry run.  Each item has the report fields and the XML
+in C<xml>.  A dry run sends nothing and writes nothing to the database.
+
+=back
+
+The arguments are:
+
+=over 4
+
+=item C<date>
+
+The UTC day to report, as C<YYYY-MM-DD>.  The default is yesterday in UTC.
+
+=item C<org_name>
+
+The organization name put in C<report_metadata>.  Required.
+
+=item C<email>
+
+The reporting contact put in C<report_metadata>.  Required, and must be a
+valid email address.
+
+=item C<from>
+
+The envelope sender and C<From:> address of the report email.  Defaults to
+C<email>.  Must be a valid email address.
+
+=item C<sendmail>
+
+The sendmail program.  Default C</usr/sbin/sendmail>.
+
+=item C<dry_run>
+
+If true, build the reports and return them in C<previews> without sending or
+changing the database.  Pending and failed reports are not retried in a dry
+run.
+
+=back
+
+=head1 DATABASE
+
+The SQLite database has these tables:
+
+=over 4
+
+=item C<import_state>
+
+The path, inode and byte offset last read from each history file.
+
+=item C<messages>
+
+One row per imported message, with the fields from the OpenDMARC history file.
+
+=item C<signatures>
+
+One row per DKIM signature listed in the history file.
+
+=item C<reports>
+
+One row per generated report, including the gzip-compressed XML as base64 and
+the delivery status.
+
+=item C<report_messages>
+
+The messages included in each report, so that a message is never reported
+twice.
+
+=back
+
+=head1 CODE MAPPINGS
+
+OpenDMARC stores numeric result codes in its history file.  This module maps
+them to the values that RFC 7489 allows in a report:
+
+=over 4
+
+=item DKIM and SPF alignment
+
+C<4> is C<pass>; everything else is C<fail>.
+
+=item Disposition
+
+C<0> and C<1> are C<reject>, C<4> is C<quarantine>, and everything else is
+C<none>.
+
+=item SPF authentication result
+
+C<0> pass, C<2> softfail, C<3> neutral, C<4> temperror, C<5> permerror,
+C<6> none, C<7> fail, C<8> fail, C<9> permerror, C<10> pass, C<12> fail;
+anything else is C<none>.
+
+=item DKIM authentication result
+
+C<0> pass, C<2> fail, C<3> neutral, C<4> temperror, C<5> permerror,
+C<6> none, C<7> fail, C<8> policy, C<9> permerror, C<10> pass, C<12> fail;
+anything else is C<none>.
+
+=back
+
+The C<p> value is mapped to C<none>, C<quarantine> or C<reject>.  An
+unspecified C<sp> uses C<p>, and unspecified C<adkim> and C<aspf> use C<r>.
+A missing or out-of-range C<pct> is reported as C<100>.
+
+=head1 SEE ALSO
+
+L<OpenDMARC|https://github.com/trusteddomainproject/OpenDMARC>,
+RFC 7489, C<dmarc-import-history>, C<dmarc-send-reports>.
+
+=head1 AUTHOR
+
+Nigel Horne, C<< <njh at nigelhorne.com> >>
+
+=head1 LICENCE
+
+Copyright 2026 Nigel Horne.
+
+GNU General Public License, version 2, as in the F<LICENSE> file.
+
+=cut

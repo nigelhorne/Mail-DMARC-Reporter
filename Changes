@@ -1,0 +1,7 @@
+Revision history for Mail-DMARC-Reporter
+
+0.001 2026-12-29
+	- First version: import OpenDMARC history into SQLite and send RFC 7489
+	  aggregate reports through sendmail.
+	- Add RFC 7489 XML elements version, fo, envelope_from and SPF scope.
+	- Use the RFC 7489 attachment name and Subject report ID format.
