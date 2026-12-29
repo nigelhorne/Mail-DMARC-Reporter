@@ -438,8 +438,8 @@ processes mail with a DMARC record.
 ```
 
 Opens or creates the SQLite database at `$path`, creates the tables if they
-do not exist, and returns the object.  `db` is required.  `:memory:` is
-accepted for a temporary database.
+do not exist, and returns the object.  `db` is required and must not contain a
+semicolon.  `:memory:` is accepted for a temporary database.
 
 `resolver` is optional.  It is the object used for DNS queries, by default a
 new [Net::DNS::Resolver](https://metacpan.org/pod/Net%3A%3ADNS%3A%3AResolver).  It must have the `send` and `errorstring` methods.
@@ -451,7 +451,8 @@ new [Net::DNS::Resolver](https://metacpan.org/pod/Net%3A%3ADNS%3A%3AResolver).  
 ```
 
 Reads new records from the OpenDMARC history file at `$path` and stores them.
-Returns the number of message records imported.  Unknown history keys are
+Returns the number of message records imported.  It croaks if `$path` cannot
+be read or is a directory.  Unknown history keys are
 ignored.  Records without a valid `From:` domain, source address, receipt
 time or job identifier are ignored.  The file is read under a shared lock.
 
@@ -633,7 +634,7 @@ RFC 7489, `dmarc-import-history`, `dmarc-send-reports`.
 
 ## Author
 
-Nigel Horne, `<njh at example.com>`
+Nigel Horne, `<njh at nigelhorne.com>`
 
 ## Licence
 

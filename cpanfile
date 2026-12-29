@@ -7,6 +7,7 @@ requires 'DBD::SQLite';
 requires 'DBI';
 requires 'Digest::MD5';
 requires 'Encode';
+requires 'Errno';
 requires 'Fcntl';
 requires 'FindBin';
 requires 'Getopt::Long';
@@ -26,7 +27,12 @@ on 'test' => sub {
 	requires 'File::Temp';
 	requires 'IO::Uncompress::Gunzip';
 	requires 'POSIX';
+	requires 'Readonly';
+	requires 'Test::Memory::Cycle';
+	requires 'Test::Mockingbird';
 	requires 'Test::More';
+	requires 'Test::Most';
+	requires 'Test::Returns';
 };
 
 on 'develop' => sub {

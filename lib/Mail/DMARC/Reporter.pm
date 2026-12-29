@@ -17,6 +17,7 @@ use DBI;
 use DBD::SQLite;
 use Digest::MD5 qw(md5_hex);
 use Encode qw(encode);
+use Errno qw(EISDIR);
 use Fcntl qw(:flock SEEK_SET);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use MIME::Base64 qw(decode_base64 encode_base64);
@@ -57,6 +58,8 @@ sub new
 
 	my $db = $args{'db'};
 	croak 'db is required' unless(defined($db) && length($db));
+	# DBI splits the data source at semicolons, so another file would be opened
+	croak 'db must not contain a semicolon' if($db =~ /;/);
 
 	my $self = bless {
 		'db' => $db,
@@ -194,6 +197,11 @@ sub import_history
 	croak 'history path is required' unless(defined($path) && length($path));
 
 	open(my $fh, '<', $path) or croak "Cannot open $path: $!";
+	# A directory can be opened but reads as empty, hiding the mistake
+	if(-d $fh) {
+		local $! = EISDIR;
+		croak "Cannot open $path: $!";
+	}
 	flock($fh, LOCK_SH) or croak "Cannot lock $path: $!";
 	my $lock = $self->_lock_file('import');
 
@@ -221,6 +229,9 @@ sub import_history
 	my $last_complete = $start;
 	my $record_start;
 	my $incomplete = 0;
+
+	# The caller may have changed the record separator
+	local $/ = "\n";
 
 	$dbh->begin_work();
 	my $ok = eval {
@@ -795,6 +806,8 @@ sub _deliver_report
 	}
 
 	local $SIG{'PIPE'} = sub { };
+	# Keep the caller's output record separator out of the email
+	local $\;
 	foreach my $recipient (@pending) {
 		my $message = _build_message($report, [$recipient]);
 		my $handle;
@@ -887,7 +900,7 @@ sub _day_bounds
 	my ($year, $month, $day) = $date =~ /\A(\d{4})-(\d{2})-(\d{2})\z/
 		or croak "date must be YYYY-MM-DD: $date";
 
-	my $begin = eval { timegm(0, 0, 0, $day, $month - 1, $year - 1900) };
+	my $begin = eval { timegm(0, 0, 0, $day, $month - 1, $year) };
 	croak "Invalid date: $date" if($@ || !defined($begin));
 	my @check = gmtime($begin);
 	croak "Invalid date: $date"
@@ -1099,8 +1112,7 @@ sub _policy_name
 	$fallback //= 'none';
 	return $fallback if(!defined($value) || $value eq '');
 
-	my $character = ($value =~ /\A-?\d+\z/) ? chr($value) : lc($value);
-	$character = substr($character, 0, 1);
+	my $character = _first_letter($value);
 	return 'none' if($character eq 'n');
 	return 'quarantine' if($character eq 'q');
 	return 'reject' if($character eq 'r');
@@ -1122,9 +1134,26 @@ sub _alignment_name
 	my $value = shift;
 
 	return 'r' if(!defined($value) || $value eq '');
-	my $character = ($value =~ /\A-?\d+\z/) ? chr($value) : lc($value);
+	return _first_letter($value) eq 's' ? 's' : 'r';
+}
 
-	return substr($character, 0, 1) eq 's' ? 's' : 'r';
+# Purpose:  read a policy or alignment value from the history file.
+# Entry:    a defined value: a letter's ASCII code, or a word.
+# Exit:     the first letter, or '' for a number that is not ASCII.
+# Effects:  none.
+sub _first_letter
+{
+	my $value = shift;
+
+	my $letter = '';
+	if($value !~ /\A-?\d+\z/) {
+		$letter = substr(lc($value), 0, 1);
+	} elsif($value >= 0 && $value <= 127) {
+		# chr() dies on an absurdly large number
+		$letter = chr($value);
+	}
+
+	return $letter;
 }
 
 sub _spf_result
@@ -1243,7 +1272,8 @@ sub _int_value
 	return undef unless(defined($value));
 	$value =~ s/\A\s+//;
 	$value =~ s/\s+\z//;
-	return undef unless($value =~ /\A-?\d+\z/);
+	# A longer number would silently become floating point
+	return undef unless($value =~ /\A-?\d{1,18}\z/);
 
 	return 0 + $value;
 }
@@ -1658,8 +1688,8 @@ processes mail with a DMARC record.
 	my $reporter = Mail::DMARC::Reporter->new(db => $path);
 
 Opens or creates the SQLite database at C<$path>, creates the tables if they
-do not exist, and returns the object.  C<db> is required.  C<:memory:> is
-accepted for a temporary database.
+do not exist, and returns the object.  C<db> is required and must not contain a
+semicolon.  C<:memory:> is accepted for a temporary database.
 
 C<resolver> is optional.  It is the object used for DNS queries, by default a
 new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
@@ -1669,7 +1699,8 @@ new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
 	my $count = $reporter->import_history($path);
 
 Reads new records from the OpenDMARC history file at C<$path> and stores them.
-Returns the number of message records imported.  Unknown history keys are
+Returns the number of message records imported.  It croaks if C<$path> cannot
+be read or is a directory.  Unknown history keys are
 ignored.  Records without a valid C<From:> domain, source address, receipt
 time or job identifier are ignored.  The file is read under a shared lock.
 
@@ -1890,7 +1921,7 @@ RFC 7489, C<dmarc-import-history>, C<dmarc-send-reports>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at example.com> >>
+Nigel Horne, C<< <njh at nigelhorne.com> >>
 
 =head1 LICENCE
 
