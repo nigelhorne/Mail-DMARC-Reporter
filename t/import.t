@@ -177,4 +177,45 @@ is(
 	6 + $regrown_count, 'the regrown messages are added once',
 );
 
+# A writer may flush a record a few lines at a time.  The record is not
+# complete until its action line, the last one OpenDMARC writes, has arrived.
+my ($head, $tail) = history_record(
+	job => 'split', received => 6000, rua => ['mailto:dmarc@split.example'],
+) =~ /\A(.*?^mfrom [^\n]*\n)(.*)\z/ms;
+my $stored = $dbh->selectrow_array('SELECT COUNT(*) FROM messages');
+open($fh, '>>', $history) or die "Cannot append $history: $!";
+print {$fh} $head;
+close($fh);
+is($reporter->import_history($history), 0, 'a record without its action line is left for later');
+open($fh, '>>', $history) or die "Cannot append $history: $!";
+print {$fh} $tail;
+close($fh);
+is($reporter->import_history($history), 1, 'the record is imported once it is complete');
+is($dbh->selectrow_array('SELECT COUNT(*) FROM messages'), $stored + 1, 'it is stored once');
+is(
+	$dbh->selectrow_array('SELECT rua FROM messages WHERE job = ?', undef, 'split'),
+	'mailto:dmarc@split.example', 'lines written later belong to the same record',
+);
+
+# Lines before the first job line must not leak into the next record.
+my $orphan_history = "$dir/orphan.dat";
+open($fh, '>', $orphan_history) or die "Cannot write $orphan_history: $!";
+print {$fh}
+	"rua mailto:dmarc\@orphan.example\n",
+	"dkim orphan.example s 0\n",
+	history_record(job => 'clean', received => 7000, rua => ['-'], dkim => []);
+close($fh);
+is($reporter->import_history($orphan_history), 1, 'the record after orphan lines is imported');
+is(
+	$dbh->selectrow_array('SELECT rua FROM messages WHERE job = ?', undef, 'clean'),
+	'', 'an orphan rua line is not given to the next record',
+);
+is(
+	$dbh->selectrow_array(
+		'SELECT COUNT(*) FROM signatures s JOIN messages m ON m.id = s.message_id WHERE m.job = ?',
+		undef, 'clean',
+	),
+	0, 'an orphan dkim line is not given to the next record',
+);
+
 done_testing();

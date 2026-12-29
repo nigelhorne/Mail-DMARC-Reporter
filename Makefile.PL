@@ -41,13 +41,16 @@ WriteMakefile(
 		'Getopt::Long' => 0,
 		'IO::Compress::Gzip' => 0,
 		'MIME::Base64' => 0,
+		'Net::DNS' => 0,
 		'Socket' => 0,
 		'Pod::Usage' => 0,
 		'Time::Local' => 0,
 	},
 	TEST_REQUIRES => {
+		'Errno' => 0,
 		'File::Temp' => 0,
 		'IO::Uncompress::Gunzip' => 0,
+		'POSIX' => 0,
 		'Test::More' => 0,
 	},
 	META_MERGE => {

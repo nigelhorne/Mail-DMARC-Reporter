@@ -14,3 +14,10 @@ Revision history for Mail-DMARC-Reporter
 	- Check rua size limits for each recipient and send one email per recipient.
 	- Lock imports and sends, and detect a truncated and regrown history file.
 	- Validate source addresses and document OpenDKIM setup.
+	- Do not import a record until its action line has been written.
+	- Do not add lines from before a job line to the next message.
+	- Keep a mailto rua address that is followed by a non-mailto URI.
+	- Encode a non-ASCII --org-name once instead of twice.
+	- Send reports to another domain only if it agrees in DNS (RFC 7489
+	  section 7.1).  This needs Net::DNS.
+	- Document the known limitations.

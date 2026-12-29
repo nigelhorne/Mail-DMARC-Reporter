@@ -64,12 +64,13 @@ dmarc-import-history - import OpenDMARC history into SQLite for DMARC reports
 
 Reads new records from the OpenDMARC flat history file and stores them in the
 SQLite database used by C<dmarc-send-reports>.  The history file and database
-are created and maintained by the site; this programme reads the history file
+are created and maintained by the site; this program reads the history file
 and writes only to the database.
 
 Only lines added since the last import are read.  The file is read under a
-shared lock, and a record whose last line is not complete is left for the next
-run.  The count of imported message records is printed on standard output.
+shared lock.  A trailing line without a newline, and a final record without its
+C<action> line, are left for the next run.  The count of imported message
+records is printed on standard output.
 
 =head1 OPTIONS
 

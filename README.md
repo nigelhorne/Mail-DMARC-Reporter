@@ -51,10 +51,11 @@ distribution from cron:
 
 The importer remembers the inode and byte offset of the history file in
 SQLite, so each line is imported once.  If the file is truncated or replaced,
-it starts again from the beginning.  A trailing line without a newline is left
-for the next run.  A message record is imported only when it has a valid
-`From:` domain, source address and receipt time; messages for domains with no
-DMARC record are normally never written by OpenDMARC.
+it starts again from the beginning.  A trailing line without a newline, and a
+final record without its `action` line, are left for the next run.  A message
+record is imported only when it has a valid `From:` domain, source address and
+receipt time; messages for domains with no DMARC record are normally never
+written by OpenDMARC.
 
 Reports cover one UTC day.  The day starts at 00:00:00 UTC and ends at the next
 00:00:00 UTC.  By default the day is yesterday in UTC.  Only messages that have
@@ -66,7 +67,16 @@ records by source address, disposition, DKIM and SPF alignment, `header_from`,
 `count` of how many messages are in the group.
 
 Only domains with a `mailto:` address in the `rua` tag of their DMARC record
-get a report.  The size suffix that may follow a reporting address, such as
+get a report.
+
+An address outside the policy domain and its subdomains is used only if its
+domain agrees, by publishing a TXT record starting `v=DMARC1` at
+`policy-domain._report._dmarc.address-domain` (RFC 7489 section 7.1).  That
+record may give its own `rua`, which replaces the address if it is at the same
+domain; an `rua` at any other domain is not used.  If DNS cannot answer, no
+report is made for that policy domain and its messages are left unreported.
+
+The size suffix that may follow a reporting address, such as
 `!10m`, sets the maximum size of the report email.  The units `k`, `m`,
 `g` and `t` are powers of two; without a unit the number is bytes.  The
 limit applies to the complete email message, including headers and base64
@@ -124,7 +134,7 @@ release tag:
 The release tag is `rel-opendmarc-1-4-1-1`.  The `-V` output may show
 `v1.4.1`; this tag is still the 1.4.1.1 merge-fix release.
 
-### Install the Perl SQLite Dependencies
+### Install the Perl Dependencies
 
 `mail.example.com` uses the Amazon Linux 2 system Perl 5.16.3.  The
 `perl-DBI` and `perl-DBD-SQLite` RPMs are built for this Perl and are already
@@ -142,8 +152,8 @@ If the output shows `perl-5.16.3` from an RPM, install or check the modules
 with:
 
 ```
-    sudo yum install -y perl-DBI perl-DBD-SQLite
-    perl -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+    sudo yum install -y perl-DBI perl-DBD-SQLite perl-Net-DNS
+    perl -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 ```
 
 Use `cpanm` when `perl` is not the system Perl RPM, or when it is a different
@@ -154,8 +164,8 @@ another Perl version will not load.  Install for that Perl with:
     PERL=/path/to/perl
     $PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
     curl -fsSL https://cpanmin.us -o /tmp/cpanm
-    sudo $PERL /tmp/cpanm DBI DBD::SQLite
-    $PERL -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+    sudo $PERL /tmp/cpanm DBI DBD::SQLite Net::DNS
+    $PERL -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 ```
 
 If `$PERL` is a perlbrew Perl owned by your login user, omit `sudo` for
@@ -431,6 +441,9 @@ Opens or creates the SQLite database at `$path`, creates the tables if they
 do not exist, and returns the object.  `db` is required.  `:memory:` is
 accepted for a temporary database.
 
+`resolver` is optional.  It is the object used for DNS queries, by default a
+new [Net::DNS::Resolver](https://metacpan.org/pod/Net%3A%3ADNS%3A%3AResolver).  It must have the `send` and `errorstring` methods.
+
 ### Import\_History
 
 ```perl
@@ -468,12 +481,13 @@ selected UTC day.  Returns a hash reference with these keys:
 - `failed`
 
     Reports that could not be sent.  Each item has `domain`, `report_id` and
-    `error`.
+    `error`.  A domain whose external address could not be checked has no
+    `report_id`; run its date again once DNS works.
 
 - `skipped`
 
     Domains with messages in the day but no usable `mailto:` reporting address,
-    or no reporting address whose size limit accepts the report.  Each item has
+    no authorized one, or no reporting address whose size limit accepts the report.  Each item has
     `domain` and `reason`.
 
 - `previews`
@@ -567,6 +581,27 @@ The `p` value is mapped to `none`, `quarantine` or `reject`.  An
 unspecified `sp` uses `p`, and unspecified `adkim` and `aspf` use `r`.
 A missing or out-of-range `pct` is reported as `100`.
 
+## Limitations
+
+- There is no public suffix list, so an address at a parent or sibling of the
+policy domain is treated as external.  A report to it is sent only if it
+publishes the RFC 7489 section 7.1 record.  Addresses are checked when a report
+is built, not when a failed report is retried.
+- Each run reports one UTC day.  Messages from a day that was missed, or imported
+after its report was built, are reported only if that day is run again with
+`date`.
+- The published policy, the reporting addresses, and whether a domain is skipped
+all come from the newest message of the day.
+- Lines that are still unread when the history file is rotated are lost.  A file
+named by two different paths is imported twice.
+- Nothing is ever deleted from the database, and a failed report is retried on
+every run with no limit.
+- An error while storing one domain's report stops the run, so later domains are
+not processed.
+- Percent-encoded characters in `rua` addresses are not decoded.
+- `org_name` must be a character string.  A string of UTF-8 bytes is encoded a
+second time.
+
 ## COMPARISON WITH Mail::DMARC
 
 [Mail::DMARC](https://metacpan.org/pod/Mail::DMARC) is a larger DMARC
@@ -580,7 +615,7 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC or DKIM,
+needs Perl 5.16 or later, DBI, DBD::SQLite and Net::DNS.  It does not check DMARC or DKIM,
 parse received reports or use a database server.  OpenDMARC needs a DKIM
 filter such as OpenDKIM; the INSTALLATION section shows how to install and
 configure both filters.  It stores data in a local SQLite file.

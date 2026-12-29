@@ -3,6 +3,7 @@
 use strict;
 use warnings;
 
+use Encode qw(decode encode);
 use FindBin qw($Bin);
 use Getopt::Long qw(GetOptions);
 use Pod::Usage qw(pod2usage);
@@ -40,6 +41,9 @@ $opt{'sendmail'} = $ENV{'SENDMAIL'}
 $opt{'sendmail'} //= '/usr/sbin/sendmail';
 $opt{'from'} = $opt{'email'} if(!defined($opt{'from'}) || $opt{'from'} eq '');
 
+# The command line and environment give bytes; the module wants characters
+$opt{'org_name'} = decode('UTF-8', $opt{'org_name'}) if(defined($opt{'org_name'}));
+
 pod2usage(
 	-exitval => 2, -verbose => 0,
 	-message => "Need --db FILE, --org-name NAME and --email ADDRESS\n",
@@ -76,15 +80,18 @@ if($opt{'dry_run'}) {
 	foreach my $skipped (@{$result->{'skipped'}}) {
 		print "Skipped $skipped->{'domain'}: $skipped->{'reason'}\n";
 	}
+	foreach my $failed (@{$result->{'failed'}}) {
+		print STDERR "Failed report for $failed->{'domain'}: $failed->{'error'}\n";
+	}
 	foreach my $report (@{$result->{'previews'}}) {
 		print "Report for $report->{'domain'} to $report->{'recipients'}\n";
 		print "Report-ID: $report->{'report_id'}\n";
 		print "File: $report->{'filename'}\n";
 		print "Messages: $report->{'message_count'}\n\n";
-		print $report->{'xml'};
+		print encode('UTF-8', $report->{'xml'});
 		print "\n";
 	}
-	exit(0);
+	exit(@{$result->{'failed'}} ? 1 : 0);
 }
 
 foreach my $sent (@{$result->{'sent'}}) {
@@ -121,7 +128,9 @@ that domain's DMARC record.
 Reports are sent as RFC 7489 XML, gzip-compressed, in a MIME attachment.  The
 sending domain is selected from the DMARC record only; reports are not sent to
 domains without a C<mailto:> C<rua> address, and those messages are recorded as
-skipped.
+skipped.  An address at another domain is used only if that domain has agreed
+in DNS (RFC 7489 section 7.1).  If DNS cannot answer, the report is listed as
+failed and nothing is recorded; use C<--date> to run that day again.
 
 Reports that failed to send are retried on the next run, with the same report
 ID and XML.  Messages already used in a report are not reported again.
@@ -139,8 +148,8 @@ The SQLite database file.  Default C<DMARC_DB>.  Required.
 
 =item B<--org-name> NAME
 
-The organization name put in each report.  Default C<DMARC_ORG_NAME>.
-Required.
+The organization name put in each report, encoded as UTF-8.  Default
+C<DMARC_ORG_NAME>.  Required.
 
 =item B<--email> ADDRESS
 
@@ -204,7 +213,8 @@ Default for C<--sendmail>.
 
 C<0> when every report was sent, skipped, or printed by a dry run, including
 when there were no new messages.  C<1> when the database could not be opened,
-the arguments were not usable, or at least one report could not be sent.
+the arguments were not usable, or at least one report could not be sent or
+checked in DNS.
 C<2> when the command options were not usable.
 
 =head1 SEE ALSO

@@ -9,5 +9,7 @@ MANIFEST
 MANIFEST.SKIP
 README.md
 SECURITY.md
+t/external.t
 t/import.t
+t/locales.t
 t/report.t

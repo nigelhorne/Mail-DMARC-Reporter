@@ -12,8 +12,9 @@ requires 'FindBin';
 requires 'Getopt::Long';
 requires 'IO::Compress::Gzip';
 requires 'MIME::Base64';
-requires 'Socket';
+requires 'Net::DNS';
 requires 'Pod::Usage';
+requires 'Socket';
 requires 'Time::Local';
 
 on 'configure' => sub {
@@ -21,7 +22,16 @@ on 'configure' => sub {
 };
 
 on 'test' => sub {
+	requires 'Errno';
 	requires 'File::Temp';
 	requires 'IO::Uncompress::Gunzip';
+	requires 'POSIX';
 	requires 'Test::More';
+};
+
+on 'develop' => sub {
+	requires 'Devel::Cover';
+	requires 'Perl::Critic';
+	requires 'Test::Pod';
+	requires 'Test::Pod::Coverage';
 };

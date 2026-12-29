@@ -20,6 +20,7 @@ use Encode qw(encode);
 use Fcntl qw(:flock SEEK_SET);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use MIME::Base64 qw(decode_base64 encode_base64);
+use Net::DNS;
 use Socket qw(AF_INET AF_INET6 inet_pton);
 use Time::Local qw(timegm);
 
@@ -59,6 +60,7 @@ sub new
 
 	my $self = bless {
 		'db' => $db,
+		'resolver' => $args{'resolver'} || Net::DNS::Resolver->new(),
 	}, $class;
 
 	$self->{'_dbh'} = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
@@ -241,8 +243,10 @@ sub import_history
 			if($key eq 'job') {
 				if($record && defined($record->{'job'})) {
 					$count++ if($self->_insert_record($record));
-					undef $record;
 				}
+				# Also drops lines seen before the first job, which
+				# must not leak into the next message.
+				undef $record;
 				$record_start = $line_start;
 			}
 
@@ -267,6 +271,11 @@ sub import_history
 
 			$last_complete = $next;
 		}
+
+		# OpenDMARC writes the action line last, so a final record
+		# without one is still being written.
+		$incomplete = 1
+			if($record && defined($record->{'job'}) && !defined($record->{'action'}));
 
 		if($incomplete) {
 			# Do not import a record whose last line has not arrived.
@@ -416,11 +425,23 @@ sub send_reports
 			$a->{'received'} <=> $b->{'received'} || $a->{'id'} <=> $b->{'id'}
 		} @messages)[-1];
 
-		my @targets = _rua_recipients($latest->{'rua'});
+		my @wanted = _rua_recipients($latest->{'rua'});
+		my ($authorized, $dns_error) = $self->_authorized_recipients($domain, \@wanted);
+		# Record nothing, so that the messages can still be reported
+		if(defined($dns_error)) {
+			push @{$result{'failed'}}, {
+				'domain' => $domain,
+				'error' => "$dns_error; run again with date $date",
+			};
+			next;
+		}
+		my @targets = @$authorized;
 		my $message_ids = [ map { $_->{'id'} } @messages ];
 
 		if(!@targets) {
-			my $reason = 'no mailto rua in DMARC record';
+			my $reason = @wanted
+				? 'external rua address not authorized'
+				: 'no mailto rua in DMARC record';
 			push @{$result{'skipped'}}, {
 				'domain' => $domain,
 				'reason' => $reason,
@@ -896,7 +917,9 @@ sub _rua_recipients
 	my @recipients;
 	my %seen;
 	foreach my $line (split(/\n/, $rua // '')) {
-		foreach my $uri (split(/\s*,\s*(?=mailto:)/i, $line)) {
+		# RFC 7489 requires a comma inside a URI to be encoded, so
+		# every bare comma separates two URIs.
+		foreach my $uri (split(/\s*,\s*/, $line)) {
 			next unless($uri =~ /\Amailto:(.+)\z/i);
 			my $address = $1;
 			$address =~ s/\?.*\z//;
@@ -916,6 +939,80 @@ sub _rua_recipients
 	}
 
 	return @recipients;
+}
+
+# Purpose:  apply RFC 7489 section 7.1, so that a DMARC record cannot direct
+#           reports at a domain which has not asked for them.
+# Entry:    the policy domain and the targets from _rua_recipients().
+# Exit:     (arrayref of targets allowed, undef), or (undef, error text) when
+#           DNS could not give an answer.
+# Effects:  queries DNS for targets outside the policy domain.
+sub _authorized_recipients
+{
+	my ($self, $domain, $targets) = @_;
+
+	my @allowed;
+	my %seen;
+	foreach my $target (@$targets) {
+		my $host = _address_domain($target->{'address'});
+		my @use = ($target);
+
+		# There is no public suffix list here, so only the policy domain
+		# and its subdomains are known to belong to the same organization
+		if($host ne $domain && $host !~ /\.\Q$domain\E\z/) {
+			my ($records, $error) = $self->_report_records($domain, $host);
+			return (undef, $error) if(defined($error));
+			@use = _apply_override($target, $host, $records);
+		}
+		push @allowed, grep { !$seen{$_->{'address'}}++ } @use;
+	}
+
+	return (\@allowed, undef);
+}
+
+# Purpose:  fetch the records by which $host agrees to take reports on $domain.
+# Entry:    two domain names.
+# Exit:     (arrayref of DMARC1 record texts, undef), empty if there is no
+#           agreement, or (undef, error text) on a temporary DNS failure.
+# Effects:  one DNS query.
+sub _report_records
+{
+	my ($self, $domain, $host) = @_;
+
+	my $name = "$domain._report._dmarc.$host";
+	# A name that cannot exist in DNS cannot hold an agreement
+	return ([], undef) unless(defined(_clean_domain($host)) && length($name) <= 253);
+
+	my $reply = $self->{'resolver'}->send($name, 'TXT');
+	my $rcode = $reply ? $reply->header->rcode() : $self->{'resolver'}->errorstring();
+	return (undef, "DNS lookup of $name failed: $rcode")
+		unless($rcode eq 'NOERROR' || $rcode eq 'NXDOMAIN');
+
+	my @records = grep { /\Av\s*=\s*DMARC1\s*(?:;|\z)/ }
+		map { join('', $_->txtdata()) }
+		grep { $_->type() eq 'TXT' } $reply->answer();
+
+	return (\@records, undef);
+}
+
+# Purpose:  apply a receiver's rua override to one target.
+# Entry:    the target, its domain and the records from _report_records().
+# Exit:     the list of targets to use, which may be empty.
+# Effects:  none.
+sub _apply_override
+{
+	my ($target, $host, $records) = @_;
+
+	return () unless(@$records);
+	my @overrides = map { /;\s*rua\s*=\s*([^;]*)/i ? $1 : () } @$records;
+	return ($target) unless(@overrides);
+
+	# RFC 7489 does not let an override move reports to another host
+	return map {
+		{ 'address' => $_->{'address'}, 'limit' => $_->{'limit'} // $target->{'limit'} }
+	} grep {
+		_address_domain($_->{'address'}) eq $host
+	} _rua_recipients(join("\n", @overrides));
 }
 
 sub _fit_rua_recipients
@@ -1202,10 +1299,11 @@ distribution from cron:
 
 The importer remembers the inode and byte offset of the history file in
 SQLite, so each line is imported once.  If the file is truncated or replaced,
-it starts again from the beginning.  A trailing line without a newline is left
-for the next run.  A message record is imported only when it has a valid
-C<From:> domain, source address and receipt time; messages for domains with no
-DMARC record are normally never written by OpenDMARC.
+it starts again from the beginning.  A trailing line without a newline, and a
+final record without its C<action> line, are left for the next run.  A message
+record is imported only when it has a valid C<From:> domain, source address and
+receipt time; messages for domains with no DMARC record are normally never
+written by OpenDMARC.
 
 Reports cover one UTC day.  The day starts at 00:00:00 UTC and ends at the next
 00:00:00 UTC.  By default the day is yesterday in UTC.  Only messages that have
@@ -1217,7 +1315,16 @@ C<envelope_from>, SPF result and DKIM signature results.  Each record has a
 C<count> of how many messages are in the group.
 
 Only domains with a C<mailto:> address in the C<rua> tag of their DMARC record
-get a report.  The size suffix that may follow a reporting address, such as
+get a report.
+
+An address outside the policy domain and its subdomains is used only if its
+domain agrees, by publishing a TXT record starting C<v=DMARC1> at
+C<policy-domain._report._dmarc.address-domain> (RFC 7489 section 7.1).  That
+record may give its own C<rua>, which replaces the address if it is at the same
+domain; an C<rua> at any other domain is not used.  If DNS cannot answer, no
+report is made for that policy domain and its messages are left unreported.
+
+The size suffix that may follow a reporting address, such as
 C<!10m>, sets the maximum size of the report email.  The units C<k>, C<m>,
 C<g> and C<t> are powers of two; without a unit the number is bytes.  The
 limit applies to the complete email message, including headers and base64
@@ -1273,7 +1380,7 @@ release tag:
 The release tag is C<rel-opendmarc-1-4-1-1>.  The C<-V> output may show
 C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.
 
-=head2 Install the Perl SQLite dependencies
+=head2 Install the Perl dependencies
 
 C<mail.example.com> uses the Amazon Linux 2 system Perl 5.16.3.  The
 C<perl-DBI> and C<perl-DBD-SQLite> RPMs are built for this Perl and are already
@@ -1288,8 +1395,8 @@ package versions match that Perl.  Check this with:
 If the output shows C<perl-5.16.3> from an RPM, install or check the modules
 with:
 
-	sudo yum install -y perl-DBI perl-DBD-SQLite
-	perl -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+	sudo yum install -y perl-DBI perl-DBD-SQLite perl-Net-DNS
+	perl -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 
 Use C<cpanm> when C<perl> is not the system Perl RPM, or when it is a different
 Perl such as one installed from source or perlbrew.  A C<yum> module built for
@@ -1298,8 +1405,8 @@ another Perl version will not load.  Install for that Perl with:
 	PERL=/path/to/perl
 	$PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
 	curl -fsSL https://cpanmin.us -o /tmp/cpanm
-	sudo $PERL /tmp/cpanm DBI DBD::SQLite
-	$PERL -MDBI -MDBD::SQLite -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
+	sudo $PERL /tmp/cpanm DBI DBD::SQLite Net::DNS
+	$PERL -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 
 If C<$PERL> is a perlbrew Perl owned by your login user, omit C<sudo> for
 C<cpanm> and C<make install>.
@@ -1554,6 +1661,9 @@ Opens or creates the SQLite database at C<$path>, creates the tables if they
 do not exist, and returns the object.  C<db> is required.  C<:memory:> is
 accepted for a temporary database.
 
+C<resolver> is optional.  It is the object used for DNS queries, by default a
+new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
+
 =head2 import_history
 
 	my $count = $reporter->import_history($path);
@@ -1587,12 +1697,13 @@ C<report_id> and C<recipients>, and C<message_count> for a new report.
 =item C<failed>
 
 Reports that could not be sent.  Each item has C<domain>, C<report_id> and
-C<error>.
+C<error>.  A domain whose external address could not be checked has no
+C<report_id>; run its date again once DNS works.
 
 =item C<skipped>
 
 Domains with messages in the day but no usable C<mailto:> reporting address,
-or no reporting address whose size limit accepts the report.  Each item has
+no authorized one, or no reporting address whose size limit accepts the report.  Each item has
 C<domain> and C<reason>.
 
 =item C<previews>
@@ -1700,6 +1811,54 @@ The C<p> value is mapped to C<none>, C<quarantine> or C<reject>.  An
 unspecified C<sp> uses C<p>, and unspecified C<adkim> and C<aspf> use C<r>.
 A missing or out-of-range C<pct> is reported as C<100>.
 
+=head1 LIMITATIONS
+
+=over 4
+
+=item *
+
+There is no public suffix list, so an address at a parent or sibling of the
+policy domain is treated as external.  A report to it is sent only if it
+publishes the RFC 7489 section 7.1 record.  Addresses are checked when a report
+is built, not when a failed report is retried.
+
+=item *
+
+Each run reports one UTC day.  Messages from a day that was missed, or imported
+after its report was built, are reported only if that day is run again with
+C<date>.
+
+=item *
+
+The published policy, the reporting addresses, and whether a domain is skipped
+all come from the newest message of the day.
+
+=item *
+
+Lines that are still unread when the history file is rotated are lost.  A file
+named by two different paths is imported twice.
+
+=item *
+
+Nothing is ever deleted from the database, and a failed report is retried on
+every run with no limit.
+
+=item *
+
+An error while storing one domain's report stops the run, so later domains are
+not processed.
+
+=item *
+
+Percent-encoded characters in C<rua> addresses are not decoded.
+
+=item *
+
+C<org_name> must be a character string.  A string of UTF-8 bytes is encoded a
+second time.
+
+=back
+
 =head1 COMPARISON WITH Mail::DMARC
 
 L<Mail::DMARC|https://metacpan.org/pod/Mail::DMARC> is a larger DMARC
@@ -1713,7 +1872,7 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later, DBI and DBD::SQLite.  It does not check DMARC or DKIM,
+needs Perl 5.16 or later, DBI, DBD::SQLite and Net::DNS.  It does not check DMARC or DKIM,
 parse received reports or use a database server.  OpenDMARC needs a DKIM
 filter such as OpenDKIM; the INSTALLATION section shows how to install and
 configure both filters.  It stores data in a local SQLite file.

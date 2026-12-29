@@ -441,4 +441,40 @@ eval {
 };
 like($@, qr/Invalid date/, 'an impossible date is refused');
 
+# A mailto address is kept when another kind of URI follows it in the list.
+is_deeply(
+	[ map { $_->{'address'} } Mail::DMARC::Reporter::_rua_recipients(
+		'mailto:a@example.org,https://example.org/report, mailto:b@example.org'
+	) ],
+	[ 'a@example.org', 'b@example.org' ],
+	'non-mailto URIs in a rua list are ignored without losing the others',
+);
+
+# The command line gives bytes, which must not be encoded to UTF-8 twice.
+my $utf8_db = "$dir/utf8.sqlite";
+my $utf8_history = "$dir/utf8.dat";
+my $utf8_out = "$dir/utf8.messages";
+$ENV{'FAKE_SENDMAIL_OUT'} = $utf8_out;
+open(my $ufh, '>', $utf8_history) or die "Cannot write $utf8_history: $!";
+print {$ufh} history_record(job => 'utf8', received => $begin + 100);
+close($ufh);
+Mail::DMARC::Reporter->new(db => $utf8_db)->import_history($utf8_history);
+
+my $org_bytes = "Soci\xc3\xa9t\xc3\xa9";
+my @command = (
+	$^X, '-Ilib', 'bin/dmarc-send-reports', '--db', $utf8_db,
+	'--org-name', $org_bytes, '--email', 'dmarc@receiver.example',
+	'--date', '2026-12-28', '--sendmail', $fake,
+);
+open(my $pipe, '-|', @command, '--dry-run') or die "Cannot run @command: $!";
+my $preview = do { local $/; <$pipe> };
+ok(close($pipe), 'dry run with a non-ASCII organization name succeeds');
+like($preview, qr/<org_name>\Q$org_bytes\E<\/org_name>/, 'dry run prints UTF-8');
+
+open($pipe, '-|', @command) or die "Cannot run @command: $!";
+my $sent_output = do { local $/; <$pipe> };
+ok(close($pipe), 'report with a non-ASCII organization name is sent');
+my ($utf8_mail) = messages_in($utf8_out);
+like(attachment_xml($utf8_mail), qr/<org_name>\Q$org_bytes\E<\/org_name>/, 'the attachment is encoded once');
+
 done_testing();
