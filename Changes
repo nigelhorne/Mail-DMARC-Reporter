@@ -5,3 +5,8 @@ Revision history for Mail-DMARC-Reporter
 	  aggregate reports through sendmail.
 	- Add RFC 7489 XML elements version, fo, envelope_from and SPF scope.
 	- Use the RFC 7489 attachment name and Subject report ID format.
+	- Normalize IPv6 source addresses to full eight-group form.
+	- Enforce report size limits in rua addresses instead of stripping them.
+	- Add a comparison with Mail::DMARC to the POD.
+	- Add installation instructions for OpenDMARC 1.4.1.1, the Perl SQLite
+	  dependencies and deployment.

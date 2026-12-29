@@ -261,13 +261,15 @@ On `mail.bandsman.co.uk`, install it for the system Perl 5.16.3:
 ```
 
 Create the cron jobs and test the commands.  Change `ORG_NAME`,
-`DMARC_EMAIL` and `DMARC_FROM` if your real values differ.
+`DMARC_EMAIL` and `DMARC_FROM` if your real values differ.  Use an address
+that exists and can receive mail for both addresses; this example uses
+`alerts@bandsman.co.uk`.
 
 ```
     BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
     ORG_NAME='Bandsman'
-    DMARC_EMAIL='dmarc@bandsman.co.uk'
-    DMARC_FROM='dmarc-noreply@bandsman.co.uk'
+    DMARC_EMAIL='alerts@bandsman.co.uk'
+    DMARC_FROM='alerts@bandsman.co.uk'
 
     sudo tee /etc/cron.d/dmarc-reporter >/dev/null <<EOF
     SHELL=/bin/sh
