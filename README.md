@@ -249,12 +249,20 @@ feed it is described, step by step, in
 
 ## Common Pitfalls
 
-### Outside Settings
+### Outside Settings Replace Your Arguments
 
 `new` also reads settings from environment variables and configuration files
-(see [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure)).  A `db` or `max_recipients` that your program
-passes always wins, as does `resolver`.  This includes `--db` on the command
-line.  Outside settings only fill in what was not passed.
+(see [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure)).  They **replace** what your program passes:
+
+1. An environment variable, such as `Mail__DMARC__Reporter__db`, wins over
+everything.
+2. Next comes a configuration file: one named with `config_file`, or files that
+[Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure) finds by itself, for example under `~/.conf`.  A `db`
+entry in a general section (`global` or `UNIVERSAL`) counts too.
+3. The argument you pass is used only if nothing above sets it.
+
+This is also true for `--db` on the command line.  If the wrong database is
+being used, look at the environment and these files first.
 
 Some configuration files are looked for in the directories `conf` and
 `config` below the current directory.  Run the programs from a directory
@@ -309,7 +317,9 @@ usual way to write characters as bytes.
 - `email`, `from` and `rua` addresses
 
     **Printable ASCII only.**  Other characters and emoji are refused, or, in a
-    `rua`, the address is ignored.
+    `rua`, the address is ignored.  The part before the `@` may contain only
+    letters, digits, dots and `` ! # $ % & ' * + - / = ? ^ _ ` { | } ~ ``, and must
+    not start with `-`.
 
 - Domain names
 
@@ -372,10 +382,9 @@ report is sent to, 10 by default.  Later addresses in its `rua` are ignored.
 
 Settings are also read through [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure), from configuration files
 (one may be named with `config_file`) and from environment variables such as
-`Mail__DMARC__Reporter__db`.  They are used only for what was not given to
-`new`: `db`, `max_recipients` and `resolver` arguments always win.  Outside
-settings are read only when at least one argument is given, if only an empty
-hash reference.
+`Mail__DMARC__Reporter__db`.  **A setting found there replaces the argument
+given to `new`.**  They are read only when at least one argument is given, if
+only an empty hash reference.
 
 #### Returns
 
@@ -560,7 +569,8 @@ Deliver each message's result to its domain owner once.
 #### Arguments
 
 A list of name and value pairs.  The text values must be strings, or objects
-that stringify.  An email address must be printable ASCII.
+that stringify.  An email address must be printable ASCII, with only the
+characters listed under ["ENCODING"](#encoding) before the `@`.
 
 - `org_name`
 
@@ -582,7 +592,9 @@ that stringify.  An email address must be printable ASCII.
 
 - `sendmail`
 
-    The sendmail program.  Default `/usr/sbin/sendmail`.
+    The sendmail program.  Default `/usr/sbin/sendmail`.  A path to something
+    that is not an executable file is not run, and the report is listed in
+    `failed`.
 
 - `dry_run`
 
@@ -894,6 +906,10 @@ another state.
                                        (still failing: stays FAILED)
 ```
 
+Before a PENDING or FAILED report is tried again, outside addresses not yet
+reached are asked for permission once more.  If none still agrees, and no
+address is left, the report becomes SKIPPED (final).
+
 If the program stops during sending, the report stays PENDING and the next run
 sends it.  A damaged report row (see MESSAGES under send\_reports) is listed in
 `failed` and keeps its state.
@@ -914,6 +930,8 @@ sends it.  A damaged report row (see MESSAGES under send\_reports) is listed in
     PENDING     sendmail accepts all         SENT        time of sending saved
     PENDING     sendmail fails               FAILED      error saved
     FAILED      later send_reports succeeds  SENT        listed with retried => 1
+    PENDING or  send_reports, no address     SKIPPED     reason saved
+    FAILED      still agrees to receive it
     any report  pending_reports              (same)      PENDING and FAILED listed
 ```
 

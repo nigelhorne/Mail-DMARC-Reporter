@@ -30,7 +30,7 @@ use Scalar::Util qw(blessed);
 use Socket qw(AF_INET AF_INET6 inet_pton);
 use Time::Local qw(timegm);
 
-use version; our $VERSION = version->declare('0.001.0');
+use version; our $VERSION = version->declare('0.001.1');
 
 # Every fixed number and repeated string
 my %config = (
@@ -372,12 +372,32 @@ L<Mail::DMARC::Reporter::Installation>.
 
 =head1 COMMON PITFALLS
 
-=head2 Outside settings
+=head2 Outside settings replace your arguments
 
 C<new> also reads settings from environment variables and configuration files
-(see L<Object::Configure>).  A C<db> or C<max_recipients> that your program
-passes always wins, as does C<resolver>.  This includes C<--db> on the command
-line.  Outside settings only fill in what was not passed.
+(see L<Object::Configure>).  They B<replace> what your program passes:
+
+=over 4
+
+=item 1.
+
+An environment variable, such as C<Mail__DMARC__Reporter__db>, wins over
+everything.
+
+=item 2.
+
+Next comes a configuration file: one named with C<config_file>, or files that
+L<Object::Configure> finds by itself, for example under F<~/.conf>.  A C<db>
+entry in a general section (C<global> or C<UNIVERSAL>) counts too.
+
+=item 3.
+
+The argument you pass is used only if nothing above sets it.
+
+=back
+
+This is also true for C<--db> on the command line.  If the wrong database is
+being used, look at the environment and these files first.
 
 Some configuration files are looked for in the directories F<conf> and
 F<config> below the current directory.  Run the programs from a directory
@@ -451,7 +471,9 @@ you: give C<--org-name> as UTF-8.  Control characters are refused.
 =item C<email>, C<from> and C<rua> addresses
 
 B<Printable ASCII only.>  Other characters and emoji are refused, or, in a
-C<rua>, the address is ignored.
+C<rua>, the address is ignored.  The part before the C<@> may contain only
+letters, digits, dots and C<! # $ % & ' * + - / = ? ^ _ ` { | } ~>, and must
+not start with C<->.
 
 =item Domain names
 
@@ -516,10 +538,9 @@ report is sent to, 10 by default.  Later addresses in its C<rua> are ignored.
 
 Settings are also read through L<Object::Configure>, from configuration files
 (one may be named with C<config_file>) and from environment variables such as
-C<Mail__DMARC__Reporter__db>.  They are used only for what was not given to
-C<new>: C<db>, C<max_recipients> and C<resolver> arguments always win.  Outside
-settings are read only when at least one argument is given, if only an empty
-hash reference.
+C<Mail__DMARC__Reporter__db>.  B<A setting found there replaces the argument
+given to C<new>.>  They are read only when at least one argument is given, if
+only an empty hash reference.
 
 =head3 RETURNS
 
@@ -574,15 +595,10 @@ sub new
 	local ($@, $!, $?);
 
 	my $params = Params::Get::get_params('db', @_);
-	# Object::Configure also reads ./conf and ./config, so whoever controls
-	# the current directory can supply settings.  They must not redirect the
-	# database, widen the recipient cap or replace the resolver, so what the
-	# program passed is put back.
-	my %asked = map { $_ => $params->{$_} }
-		grep { defined($params->{$_}) } qw(db max_recipients);
+	# An object to make DNS queries with can only come from the program:
+	# a setting from outside would be no more than a string
 	my $resolver = $params->{'resolver'};
 	$params = Object::Configure::configure($class, $params);
-	@{$params}{keys %asked} = values %asked;
 
 	my $db = $params->{'db'};
 	# length(undef) is false, so one test covers both a missing and an empty db
@@ -1137,7 +1153,8 @@ Deliver each message's result to its domain owner once.
 =head3 ARGUMENTS
 
 A list of name and value pairs.  The text values must be strings, or objects
-that stringify.  An email address must be printable ASCII.
+that stringify.  An email address must be printable ASCII, with only the
+characters listed under L</ENCODING> before the C<@>.
 
 =over 4
 
@@ -1161,7 +1178,9 @@ The UTC day to report, as C<YYYY-MM-DD>.  The default is yesterday in UTC.
 
 =item C<sendmail>
 
-The sendmail program.  Default C</usr/sbin/sendmail>.
+The sendmail program.  Default C</usr/sbin/sendmail>.  A path to something
+that is not an executable file is not run, and the report is listed in
+C<failed>.
 
 =item C<dry_run>
 
@@ -1748,6 +1767,13 @@ sub _deliver_report
 			undef, time(), $report->{'id'},
 		);
 		return (1, undef);
+	}
+
+	# Some systems hand a file that they cannot execute to the shell, which
+	# can "succeed" without sending anything: Haiku does so for /dev/null.
+	# Only a path is checked; a bare name is found on the search path.
+	if($sendmail =~ m{[/\\]} && -e $sendmail && !(-f _ && -x _)) {
+		return $self->_delivery_failed($report, "Cannot run $sendmail: not an executable file");
 	}
 
 	local $SIG{'PIPE'} = sub { };
@@ -2528,6 +2554,10 @@ another state.
 	            all the rest accepted  recipients not yet reached
 	                                   (still failing: stays FAILED)
 
+Before a PENDING or FAILED report is tried again, outside addresses not yet
+reached are asked for permission once more.  If none still agrees, and no
+address is left, the report becomes SKIPPED (final).
+
 If the program stops during sending, the report stays PENDING and the next run
 sends it.  A damaged report row (see MESSAGES under send_reports) is listed in
 C<failed> and keeps its state.
@@ -2547,6 +2577,8 @@ C<failed> and keeps its state.
 	PENDING     sendmail accepts all         SENT        time of sending saved
 	PENDING     sendmail fails               FAILED      error saved
 	FAILED      later send_reports succeeds  SENT        listed with retried => 1
+	PENDING or  send_reports, no address     SKIPPED     reason saved
+	FAILED      still agrees to receive it
 	any report  pending_reports              (same)      PENDING and FAILED listed
 
 =head1 FORMAL SPECIFICATION

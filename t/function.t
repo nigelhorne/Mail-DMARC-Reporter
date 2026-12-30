@@ -969,17 +969,15 @@ subtest 'patterns: long runs and stray spaces' => sub {
 		'only the place thrown from is removed');
 };
 
-# Strategy: settings planted where the program happens to run, and addresses
-# that a mail program could read as two
-subtest 'planted settings and ambiguous addresses' => sub {
-	my $planted = "$dir/planted";
-	my $asked = "$dir/asked";
-	local $ENV{'Mail__DMARC__Reporter__db'} = $planted;
+# Strategy: configuration and code are kept apart, so outside settings win; and
+# addresses that a mail program could read as two
+subtest 'outside settings and ambiguous addresses' => sub {
+	my $chosen = "$dir/chosen";
+	local $ENV{'Mail__DMARC__Reporter__db'} = $chosen;
 	local $ENV{'Mail__DMARC__Reporter__max_recipients'} = 1000;
-	my $object = $CLASS->new('db' => $asked, 'max_recipients' => 3);
-	is($object->{'db'}, $asked, 'the db passed wins');
-	is($object->{'max_recipients'}, 3, 'so does the cap');
-	ok(!-e $planted, 'and the other file is not touched');
+	my $object = $CLASS->new('db' => "$dir/passed", 'max_recipients' => 3);
+	is($object->{'db'}, $chosen, 'the db from outside wins');
+	is($object->{'max_recipients'}, 1000, 'so does the cap');
 
 	foreach my $address ('g:root;x@b.example', 'a;b@b.example', 'a:b@b.example') {
 		is(Mail::DMARC::Reporter::_valid_address($address), 0, "refused: $address");

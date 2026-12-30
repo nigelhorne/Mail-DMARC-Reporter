@@ -406,11 +406,11 @@ subtest 'configuration from outside' => sub {
 	my $chosen = new_path('.db');
 	{
 		local $ENV{'Mail__DMARC__Reporter__db'} = $chosen;
-		my $reporter = $CLASS->new({});
+		my $reporter = $CLASS->new('db' => new_path('.db'));
 		$reporter->import_history(history(record()));
 	}
 	is(send_day($CLASS->new('db' => $chosen), 'dry_run' => 1)->{'previews'}[0]{'message_count'}, 1,
-		'an environment variable supplies a db that was not given');
+		'an environment variable replaces the argument');
 
 	# Older versions of Object::Configure name the class as a section
 	# (Mail__DMARC__Reporter), not as a Perl package (Mail::DMARC::Reporter)
