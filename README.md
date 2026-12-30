@@ -747,6 +747,12 @@ The SQLite database has these tables:
     The messages included in each report, so that a message is never reported
     twice.
 
+Imported messages are never deleted.  Indexes keep the time to report one day
+independent of how many older messages are stored, when SQLite is version 3.9
+or later.  With an older SQLite, reports are the same but slower to build when
+many domains send mail.  A large database takes a while to open the first time
+a new index is made.
+
 ## Code Mappings
 
 OpenDMARC stores numeric result codes in its history file.  This module maps

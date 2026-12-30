@@ -644,7 +644,18 @@ sub _create_schema
 			imported_at INTEGER NOT NULL
 		)
 	});
-	$dbh->do('CREATE INDEX IF NOT EXISTS idx_messages_domain_received ON messages(header_from, received)');
+	# Messages are never deleted, so a day's run must not read the others.
+	# The expression must match the one in the queries exactly.  SQLite
+	# before 3.9 cannot index an expression; it still gets the date index.
+	$dbh->do('CREATE INDEX IF NOT EXISTS idx_messages_received ON messages(received)');
+	if(version->parse($dbh->{'sqlite_version'}) >= version->parse('3.9.0')) {
+		$dbh->do(q{
+			CREATE INDEX IF NOT EXISTS idx_messages_policy_received
+			ON messages(COALESCE(NULLIF(policy_domain, ''), header_from), received)
+		});
+	}
+	# No query has ever used this one
+	$dbh->do('DROP INDEX IF EXISTS idx_messages_domain_received');
 
 	$dbh->do(q{
 		CREATE TABLE IF NOT EXISTS signatures (
@@ -688,6 +699,15 @@ sub _create_schema
 	$dbh->do('CREATE INDEX IF NOT EXISTS idx_report_messages_message ON report_messages(message_id)');
 
 	$self->_ensure_column('reports', 'sent_recipients', "TEXT NOT NULL DEFAULT ''");
+
+	# Only the few waiting reports, so that they are found without reading
+	# every report ever made.  SQLite before 3.8 cannot do this.
+	if(version->parse($dbh->{'sqlite_version'}) >= version->parse('3.8.0')) {
+		$dbh->do(q{
+			CREATE INDEX IF NOT EXISTS idx_reports_waiting ON reports(id)
+			WHERE status IN ('pending', 'failed')
+		});
+	}
 
 	return;
 }
@@ -984,13 +1004,15 @@ sub _insert_record
 	my $now = time();
 
 	my $dbh = $self->{'_dbh'};
-	$dbh->do(q{
+	# Run once per message, so compiled once
+	my $insert = $dbh->prepare_cached(q{
 		INSERT INTO messages (
 			job, reporter, received, ip, header_from, envelope_from,
 			policy_domain, policy, p, sp, pct, adkim, aspf, rua, spf,
 			align_dkim, align_spf, action, arc, arc_policy, imported_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	}, undef,
+	});
+	$insert->execute(
 		$job, $reporter, $received, $ip, $domain, $envelope_from,
 		$policy_domain, _int_value($record->{'policy'}),
 		_int_value($record->{'p'}), _int_value($record->{'sp'}),
@@ -1001,8 +1023,8 @@ sub _insert_record
 		$record->{'arc_policy'} // '', $now,
 	);
 
-	my ($id) = $dbh->selectrow_array('SELECT last_insert_rowid()');
-	my $sth = $dbh->prepare('INSERT INTO signatures (message_id, domain, selector, result) VALUES (?, ?, ?, ?)');
+	my $id = $dbh->sqlite_last_insert_rowid();
+	my $sth = $dbh->prepare_cached('INSERT INTO signatures (message_id, domain, selector, result) VALUES (?, ?, ?, ?)');
 	foreach my $signature (@{$record->{'dkim'} || []}) {
 		my $signature_domain = _clean_domain($signature->{'domain'});
 		next unless(defined($signature_domain));
@@ -1010,7 +1032,6 @@ sub _insert_record
 		$selector = '' if(!defined($selector) || $selector eq '-');
 		$sth->execute($id, $signature_domain, $selector, _int_value($signature->{'result'}));
 	}
-	$sth->finish();
 
 	return 1;
 }
@@ -1431,7 +1452,8 @@ sub _messages_for_domain
 	my ($self, $domain, $begin, $end) = @_;
 
 	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
-		SELECT m.*
+		SELECT m.id, m.job, m.received, m.ip, m.header_from, m.envelope_from, m.p, m.sp,
+			m.pct, m.adkim, m.aspf, m.rua, m.spf, m.align_dkim, m.align_spf, m.action
 		FROM messages m
 		WHERE COALESCE(NULLIF(m.policy_domain, ''), m.header_from) = ?
 			AND m.received >= ? AND m.received < ?
@@ -1448,12 +1470,14 @@ sub _signatures_for
 {
 	my ($self, $message_id) = @_;
 
-	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
+	# Run once per message, so compiled once
+	my $sth = $self->{'_dbh'}->prepare_cached(q{
 		SELECT domain, selector, result
 		FROM signatures
 		WHERE message_id = ?
 		ORDER BY domain, selector, result, id
-	}, { 'Slice' => {} }, $message_id);
+	});
+	my $rows = $self->{'_dbh'}->selectall_arrayref($sth, { 'Slice' => {} }, $message_id);
 
 	return @$rows;
 }
@@ -1899,6 +1923,7 @@ sub _authorized_recipients
 
 	my @allowed;
 	my %seen;
+	my %answers;
 	foreach my $target (@$targets) {
 		my $host = _address_domain($target->{'address'});
 		my @use = ($target);
@@ -1906,7 +1931,8 @@ sub _authorized_recipients
 		# There is no public suffix list here, so only the policy domain
 		# and its subdomains are known to belong to the same organization
 		if(!_same_organization($host, $domain)) {
-			my ($records, $error) = $self->_report_records($domain, $host);
+			# Several addresses at one domain need one question
+			my ($records, $error) = @{ $answers{$host} //= [ $self->_report_records($domain, $host) ] };
 			return (undef, $error) if(defined($error));
 			@use = _apply_override($target, $host, $records);
 		}
@@ -1983,14 +2009,14 @@ sub _fit_rua_recipients
 {
 	my ($report, $targets) = @_;
 
-	my @allowed;
-	foreach my $target (@$targets) {
-		my $size = length(_build_message($report, [ $target->{'address'} ]));
-		next if(defined($target->{'limit'}) && $size > $target->{'limit'});
-		push @allowed, $target;
-	}
-
-	return @allowed;
+	# The message differs between recipients only by the address in it, so
+	# one is built per address length, and none for addresses with no limit
+	my %size;
+	return grep {
+		!defined($_->{'limit'})
+			|| ($size{length($_->{'address'})}
+				//= length(_build_message($report, [ $_->{'address'} ]))) <= $_->{'limit'}
+	} @$targets;
 }
 
 # Major premise: an address is printable ASCII, holds no header punctuation,
@@ -2265,6 +2291,12 @@ The messages included in each report, so that a message is never reported
 twice.
 
 =back
+
+Imported messages are never deleted.  Indexes keep the time to report one day
+independent of how many older messages are stored, when SQLite is version 3.9
+or later.  With an older SQLite, reports are the same but slower to build when
+many domains send mail.  A large database takes a while to open the first time
+a new index is made.
 
 =head1 CODE MAPPINGS
 

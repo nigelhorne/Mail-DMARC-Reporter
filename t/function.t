@@ -920,4 +920,30 @@ subtest 'helpers leave caller data alone' => sub {
 };
 
 restore_all();
+# Strategy: speed that is easy to lose by changing a query or a loop
+subtest 'no work that grows with history or repeats itself' => sub {
+	my $object = reporter();
+	my $dbh = $object->{'_dbh'};
+	my $plan = sub { return join(' ', map { $_->[3] } @{ $dbh->selectall_arrayref("EXPLAIN QUERY PLAN $_[0]") }) };
+	my $policy = q{COALESCE(NULLIF(policy_domain, ''), header_from)};
+	like($plan->('SELECT * FROM messages WHERE received >= 1 AND received < 2'), qr/USING INDEX idx_messages_/, 'a day');
+	SKIP: {
+		skip('SQLite cannot index an expression', 1) if($dbh->{'sqlite_version'} =~ /\A3\.[0-8]\./);
+		like($plan->("SELECT * FROM messages WHERE $policy = 'x' AND received >= 1 AND received < 2"),
+			qr/idx_messages_policy_received \(<expr>=\? AND received/, 'a domain on a day');
+	}
+
+	my $asked = 0;
+	my $dns = mock_scoped("${CLASS}::_report_records" => sub { $asked++; return ([ 'v=DMARC1' ], undef) });
+	$object->_authorized_recipients('a.example', [ map { { 'address' => "$_\@b.example" } } qw(x y z) ]);
+	is($asked, 1, 'one DNS question for one address domain');
+
+	my $built = 0;
+	my $build = mock_scoped("${CLASS}::_build_message" => sub { $built++; return '' });
+	Mail::DMARC::Reporter::_fit_rua_recipients({}, [ { 'address' => 'a@b' } ]);
+	is($built, 0, 'no limit, so no message is built');
+	Mail::DMARC::Reporter::_fit_rua_recipients({}, [ map { { 'address' => $_, 'limit' => 9 } } qw(a@b c@d) ]);
+	is($built, 1, 'one message for addresses of one length');
+};
+
 done_testing();
