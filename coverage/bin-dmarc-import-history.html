@@ -26,46 +26,46 @@ https://pjcj.net
 <table>
 <tr><th>line</th><th>stmt</th><th>bran</th><th>cond</th><th>sub</th><th>time</th><th>code</th></tr>
 <tr><td class="h">1</td><td></td><td></td><td></td><td></td><td></td><td class="s">#!/usr/bin/env perl</td></tr>
-<tr><td class="h">2</td><td colspan="6"></td></tr><tr><td class="h">3</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L3">1</a></div></td><td><div>1247</div><div>0</div><div>8</div></td><td class="s">use strict;</td></tr>
-<tr><td class="h">4</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L4">1</a></div></td><td><div>0</div><div>1</div><div>15</div></td><td class="s">use warnings;</td></tr>
-<tr><td class="h">5</td><td colspan="6"></td></tr><tr><td class="h">6</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L6">1</a></div></td><td><div>98</div><div>304</div><div>31</div></td><td class="s">use FindBin qw($Bin);</td></tr>
-<tr><td class="h">7</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L7">1</a></div></td><td><div>210</div><div>3038</div><div>1</div></td><td class="s">use Getopt::Long qw(GetOptions);</td></tr>
-<tr><td class="h">8</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L8">1</a></div></td><td><div>193</div><div>16042</div><div>36</div></td><td class="s">use Pod::Usage qw(pod2usage);</td></tr>
-<tr><td class="h">9</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div><div class="c3">2</div><div class="c3">2</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L9">1</a></div></td><td><div>112</div><div>175</div><div>1</div><div>457</div><div>2</div></td><td class="s">use lib grep { -d } map { &quot;$Bin/../$_&quot; } qw(lib lib/perl5);</td></tr>
-<tr><td class="h">10</td><td colspan="6"></td></tr><tr><td class="h">11</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L11">1</a></div></td><td><div>209</div><div>4</div><div>517</div></td><td class="s">use Mail::DMARC::Reporter;</td></tr>
-<tr><td class="h">12</td><td colspan="6"></td></tr><tr><td class="h">13</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>53868</div></td><td class="s">my ($history, $db, $help);</td></tr>
-<tr><td class="h">14</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L14">50</a></div></td><td></td><td></td><td><div>2</div></td><td class="s">GetOptions(</td></tr>
+<tr><td class="h">2</td><td colspan="6"></td></tr><tr><td class="h">3</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L3">1</a></div></td><td><div>1162</div><div>0</div><div>8</div></td><td class="s">use strict;</td></tr>
+<tr><td class="h">4</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L4">1</a></div></td><td><div>1</div><div>0</div><div>12</div></td><td class="s">use warnings;</td></tr>
+<tr><td class="h">5</td><td colspan="6"></td></tr><tr><td class="h">6</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L6">1</a></div></td><td><div>113</div><div>304</div><div>31</div></td><td class="s">use FindBin qw($Bin);</td></tr>
+<tr><td class="h">7</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L7">1</a></div></td><td><div>208</div><div>2518</div><div>1</div></td><td class="s">use Getopt::Long qw(GetOptions);</td></tr>
+<tr><td class="h">8</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L8">1</a></div></td><td><div>180</div><div>13921</div><div>28</div></td><td class="s">use Pod::Usage qw(pod2usage);</td></tr>
+<tr><td class="h">9</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div><div class="c3">2</div><div class="c3">2</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L9">1</a></div></td><td><div>140</div><div>146</div><div>1</div><div>10</div><div>365</div></td><td class="s">use lib grep { -d } map { &quot;$Bin/../$_&quot; } qw(lib lib/perl5);</td></tr>
+<tr><td class="h">10</td><td colspan="6"></td></tr><tr><td class="h">11</td><td><div class="c3">1</div><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td><div class="c3"><a href="bin-dmarc-import-history--subroutine.html#L11">1</a></div></td><td><div>202</div><div>3</div><div>456</div></td><td class="s">use Mail::DMARC::Reporter;</td></tr>
+<tr><td class="h">12</td><td colspan="6"></td></tr><tr><td class="h">13</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>45034</div></td><td class="s">my ($history, $db, $help);</td></tr>
+<tr><td class="h">14</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L14">50</a></div></td><td></td><td></td><td><div>1</div></td><td class="s">GetOptions(</td></tr>
 <tr><td class="h">15</td><td></td><td></td><td></td><td></td><td></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&#39;history=s&#39; =&gt; \$history,</td></tr>
 <tr><td class="h">16</td><td></td><td></td><td></td><td></td><td></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&#39;db=s&#39; =&gt; \$db,</td></tr>
 <tr><td class="h">17</td><td></td><td></td><td></td><td></td><td></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&#39;help|h&#39; =&gt; \$help,</td></tr>
 <tr><td class="h">18</td><td></td><td></td><td></td><td></td><td></td><td class="s">) or pod2usage(-exitval =&gt; 2, -verbose =&gt; 0);</td></tr>
-<tr><td class="h">19</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L19">50</a></div></td><td></td><td></td><td><div>296</div></td><td class="s">pod2usage(-exitval =&gt; 0, -verbose =&gt; 1) if($help);</td></tr>
+<tr><td class="h">19</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L19">50</a></div></td><td></td><td></td><td><div>302</div></td><td class="s">pod2usage(-exitval =&gt; 0, -verbose =&gt; 1) if($help);</td></tr>
 <tr><td class="h">20</td><td colspan="6"></td></tr><tr><td class="h">21</td><td><div class="c3">1</div></td><td></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L21">50</a></div></td><td></td><td><div>7</div></td><td class="s">$ENV{&#39;DMARC_HISTORY&#39;} //= &#39;&#39;;</td></tr>
-<tr><td class="h">22</td><td><div class="c3">1</div></td><td></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L22">50</a></div></td><td></td><td><div>3</div></td><td class="s">$ENV{&#39;DMARC_DB&#39;} //= &#39;&#39;;</td></tr>
+<tr><td class="h">22</td><td><div class="c3">1</div></td><td></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L22">50</a></div></td><td></td><td><div>2</div></td><td class="s">$ENV{&#39;DMARC_DB&#39;} //= &#39;&#39;;</td></tr>
 <tr><td class="h">23</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L23">50</a></div></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L23">33</a></div></td><td></td><td><div>2</div></td><td class="s">$history = $ENV{&#39;DMARC_HISTORY&#39;} if(!defined($history) || $history eq &#39;&#39;);</td></tr>
-<tr><td class="h">24</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L24">50</a></div></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L24">33</a></div></td><td></td><td><div>2</div></td><td class="s">$db = $ENV{&#39;DMARC_DB&#39;} if(!defined($db) || $db eq &#39;&#39;);</td></tr>
-<tr><td class="h">25</td><td colspan="6"></td></tr><tr><td class="h">26</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L26">50</a></div></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L26">20</a></div></td><td></td><td><div>3</div></td><td class="s">pod2usage(</td></tr>
+<tr><td class="h">24</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L24">50</a></div></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L24">33</a></div></td><td></td><td><div>1</div></td><td class="s">$db = $ENV{&#39;DMARC_DB&#39;} if(!defined($db) || $db eq &#39;&#39;);</td></tr>
+<tr><td class="h">25</td><td colspan="6"></td></tr><tr><td class="h">26</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L26">50</a></div></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L26">20</a></div></td><td></td><td><div>2</div></td><td class="s">pod2usage(</td></tr>
 <tr><td class="h">27</td><td></td><td></td><td></td><td></td><td></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;-exitval =&gt; 2, -verbose =&gt; 0,</td></tr>
 <tr><td class="h">28</td><td></td><td></td><td></td><td></td><td></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;-message =&gt; &quot;Need --history FILE and --db FILE\n&quot;,</td></tr>
 <tr><td class="h">29</td><td></td><td></td><td></td><td></td><td></td><td class="s">) unless(defined($history) &amp;&amp; length($history) &amp;&amp; defined($db) &amp;&amp; length($db));</td></tr>
 <tr><td class="h">30</td><td colspan="6"></td></tr><tr><td class="h">31</td><td><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td></td><td><div>0</div><div>2</div></td><td class="s">my $reporter = eval { Mail::DMARC::Reporter-&gt;new(db =&gt; $db) };</td></tr>
-<tr><td class="h">32</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L32">50</a></div></td><td></td><td></td><td><div>35</div></td><td class="s">if(!$reporter) {</td></tr>
+<tr><td class="h">32</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L32">50</a></div></td><td></td><td></td><td><div>27</div></td><td class="s">if(!$reporter) {</td></tr>
 <tr><td class="h">33</td><td><div class="c0">0</div></td><td></td><td><div class="c0"><a href="bin-dmarc-import-history--condition.html#L33">0</a></div></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;my $error = $@ || &#39;Cannot open database&#39;;</td></tr>
 <tr><td class="h">34</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;$error =~ s/\s+\z//;</td></tr>
 <tr><td class="h">35</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;print STDERR &quot;$0: $error\n&quot;;</td></tr>
 <tr><td class="h">36</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;exit(1);</td></tr>
 <tr><td class="h">37</td><td></td><td></td><td></td><td></td><td></td><td class="s">}</td></tr>
-<tr><td class="h">38</td><td colspan="6"></td></tr><tr><td class="h">39</td><td><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td></td><td><div>1</div><div>3</div></td><td class="s">my $count = eval { $reporter-&gt;import_history($history) };</td></tr>
+<tr><td class="h">38</td><td colspan="6"></td></tr><tr><td class="h">39</td><td><div class="c3">1</div><div class="c3">1</div></td><td></td><td></td><td></td><td><div>0</div><div>1</div></td><td class="s">my $count = eval { $reporter-&gt;import_history($history) };</td></tr>
 <tr><td class="h">40</td><td><div class="c3">1</div></td><td><div class="c0" title="-/F"><a href="bin-dmarc-import-history--branch.html#L40">50</a></div></td><td></td><td></td><td><div>1</div></td><td class="s">if($@) {</td></tr>
 <tr><td class="h">41</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;my $error = $@;</td></tr>
 <tr><td class="h">42</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;$error =~ s/\s+\z//;</td></tr>
 <tr><td class="h">43</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;print STDERR &quot;$0: $error\n&quot;;</td></tr>
 <tr><td class="h">44</td><td><div class="c0">0</div></td><td></td><td></td><td></td><td><div>0</div></td><td class="s">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;exit(1);</td></tr>
 <tr><td class="h">45</td><td></td><td></td><td></td><td></td><td></td><td class="s">}</td></tr>
-<tr><td class="h">46</td><td colspan="6"></td></tr><tr><td class="h">47</td><td><div class="c3">1</div></td><td><div class="c0" title="T/-"><a href="bin-dmarc-import-history--branch.html#L47">50</a></div></td><td></td><td></td><td><div>2</div></td><td class="s">my $noun = ($count == 1) ? &#39;message&#39; : &#39;messages&#39;;</td></tr>
-<tr><td class="h">48</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>3</div></td><td class="s">print &quot;Imported $count $noun from $history\n&quot;;</td></tr>
-<tr><td class="h">49</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>59</div></td><td class="s">exit(0);</td></tr>
-<tr><td class="h">50</td><td colspan="6"></td></tr><tr><td class="h">51 - 127</td><td colspan="5"></td><td class="s"><pre>=pod
+<tr><td class="h">46</td><td colspan="6"></td></tr><tr><td class="h">47</td><td><div class="c3">1</div></td><td><div class="c0" title="T/-"><a href="bin-dmarc-import-history--branch.html#L47">50</a></div></td><td></td><td></td><td><div>1</div></td><td class="s">my $noun = ($count == 1) ? &#39;message&#39; : &#39;messages&#39;;</td></tr>
+<tr><td class="h">48</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>2</div></td><td class="s">print &quot;Imported $count $noun from $history\n&quot;;</td></tr>
+<tr><td class="h">49</td><td><div class="c3">1</div></td><td></td><td></td><td></td><td><div>77</div></td><td class="s">exit(0);</td></tr>
+<tr><td class="h">50</td><td colspan="6"></td></tr><tr><td class="h">51 - 128</td><td colspan="5"></td><td class="s"><pre>=pod
 
 =head1 NAME
 
@@ -95,7 +95,8 @@ records is printed on standard output.
 
 =item B&lt;--history&gt; FILE
 
-The OpenDMARC C&lt;HistoryFile&gt;.&nbsp;&nbsp;Default C&lt;DMARC_HISTORY&gt;.&nbsp;&nbsp;Required.
+The OpenDMARC C&lt;HistoryFile&gt;.&nbsp;&nbsp;Default C&lt;DMARC_HISTORY&gt;.&nbsp;&nbsp;Required.&nbsp;&nbsp;It must be a
+regular file or F&lt;/dev/null&gt;.
 
 =item B&lt;--db&gt; FILE
 
@@ -133,7 +134,7 @@ C&lt;dmarc-send-reports&gt;, L&lt;Mail::DMARC::Reporter&gt;.
 
 =head1 AUTHOR
 
-Nigel Horne, C&lt;&lt; &lt;njh at example.com&gt; &gt;&gt;
+Nigel Horne, C&lt;&lt; &lt;njh at nigelhorne.com&gt; &gt;&gt;
 
 =head1 LICENCE
 
