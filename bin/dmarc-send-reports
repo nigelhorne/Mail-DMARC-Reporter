@@ -154,7 +154,7 @@ C<DMARC_ORG_NAME>.  Required.
 =item B<--email> ADDRESS
 
 The reporting contact address put in each report.  Default C<DMARC_EMAIL>.
-Required.
+Required.  Printable ASCII only, as for C<--from>.
 
 =item B<--from> ADDRESS
 
@@ -223,7 +223,7 @@ C<dmarc-import-history>, L<Mail::DMARC::Reporter>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at example.com> >>
+Nigel Horne, C<< <njh at nigelhorne.com> >>
 
 =head1 LICENCE
 

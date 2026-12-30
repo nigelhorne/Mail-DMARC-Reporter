@@ -78,7 +78,8 @@ records is printed on standard output.
 
 =item B<--history> FILE
 
-The OpenDMARC C<HistoryFile>.  Default C<DMARC_HISTORY>.  Required.
+The OpenDMARC C<HistoryFile>.  Default C<DMARC_HISTORY>.  Required.  It must be a
+regular file or F</dev/null>.
 
 =item B<--db> FILE
 
@@ -116,7 +117,7 @@ C<dmarc-send-reports>, L<Mail::DMARC::Reporter>.
 
 =head1 AUTHOR
 
-Nigel Horne, C<< <njh at example.com> >>
+Nigel Horne, C<< <njh at nigelhorne.com> >>
 
 =head1 LICENCE
 

@@ -6,7 +6,11 @@ Mail::DMARC::Reporter - create and send DMARC aggregate reports from OpenDMARC h
 
 ## Synopsis
 
+The normal job: once a day, read the new history and send yesterday's reports.
+
 ```perl
+    use strict;
+    use warnings;
     use Mail::DMARC::Reporter;
 
     my $reporter = Mail::DMARC::Reporter->new(
@@ -14,17 +18,150 @@ Mail::DMARC::Reporter - create and send DMARC aggregate reports from OpenDMARC h
     );
 
     my $imported = $reporter->import_history('/var/spool/opendmarc/history.dat');
+    print "Imported $imported messages\n";
 
     my $result = $reporter->send_reports(
-            date => '2026-12-28',
             org_name => 'Example Receiver',
             email => 'dmarc@receiver.example',
             from => 'dmarc-noreply@receiver.example',
-            sendmail => '/usr/sbin/sendmail',
+    );
+    warn "$_->{domain}: $_->{error}\n" foreach @{ $result->{failed} };
+```
+
+Look first, send nothing (a "dry run"):
+
+```perl
+    my $result = $reporter->send_reports(
+            org_name => 'Example Receiver',
+            email => 'dmarc@receiver.example',
+            dry_run => 1,
+    );
+
+    binmode(STDOUT, ':encoding(UTF-8)');
+    foreach my $report (@{ $result->{previews} }) {
+            print "To: $report->{recipients}\n$report->{xml}\n";
+    }
+```
+
+Report a day that was missed:
+
+```perl
+    $reporter->send_reports(
+            org_name => 'Example Receiver',
+            email => 'dmarc@receiver.example',
+            date => '2026-12-28',    # a UTC day, as year-month-day
     );
 ```
 
+See which reports have not arrived yet:
+
+```perl
+    foreach my $report ($reporter->pending_reports()) {
+            print "$report->{domain}: $report->{status}: ", $report->{error} // '', "\n";
+    }
+```
+
+Try the module without creating any files (the data is lost when the program
+ends):
+
+```perl
+    my $reporter = Mail::DMARC::Reporter->new(':memory:');
+```
+
+Stop with a clear message if something is wrong:
+
+```perl
+    my $count = eval { $reporter->import_history($path) };
+    die "Import failed: $@" unless(defined($count));
+```
+
+From the command line, without writing any Perl:
+
+```
+    dmarc-import-history --history history.dat --db dmarc.sqlite
+
+    dmarc-send-reports --dry-run --db dmarc.sqlite \
+            --org-name 'Example Receiver' --email dmarc@receiver.example
+```
+
 ## Description
+
+**In one sentence:** this module tells other mail systems what your mail server
+saw when they, or people pretending to be them, sent you mail.
+
+### Words Used in This Document
+
+- DMARC
+
+    A standard (RFC 7489) that lets the owner of a domain say what a receiver
+    should do with mail that pretends to come from that domain, and ask for
+    reports about it.  The domain owner publishes this as a text record in DNS,
+    called the _DMARC record_.
+
+- DNS
+
+    The Internet's public directory of domain names.
+
+- SPF and DKIM
+
+    Two ways to check that mail really comes from a domain.  SPF checks the
+    sending computer's address.  DKIM checks a digital signature in the mail.
+
+- Receiver
+
+    The system that accepts the mail: you.
+
+- Aggregate report
+
+    A summary, in XML, of one day of mail that used one domain name.  It counts
+    messages; it does not contain them.
+
+- rua
+
+    The part of a DMARC record that lists the addresses, such as
+    `mailto:dmarc@example.org`, that want aggregate reports.
+
+- Policy domain
+
+    The domain whose DMARC record applied to a message.  For mail from
+    `news.example.org` it is often `example.org`.
+
+- OpenDMARC and the history file
+
+    OpenDMARC is a program that checks DMARC on your mail server.  It can write
+    what it saw to a plain text file, the _history file_.
+
+- SQLite
+
+    A database kept in one ordinary file.  No database server is needed.
+
+- sendmail
+
+    The program on your server that accepts a finished email and delivers it.
+    Other mail systems, such as Postfix, provide a program of the same name.
+
+- UTC
+
+    The world time standard.  It may differ from the time on your clock.
+
+- cron
+
+    The Unix service that runs programs at set times.
+
+### What You Need First
+
+- Perl 5.16 or later, and the modules listed under INSTALLATION.
+- OpenDMARC, set up to write a history file.
+- A working `sendmail` program.
+- Working DNS on the server.
+- An email address that can receive questions about your reports.
+
+### How It Works
+
+1. `import_history` copies new lines of the history file into the database.
+2. `send_reports` groups one day of messages by policy domain, makes one report
+for each, and mails it to the addresses in that domain's `rua`.
+3. A report that could not be sent is kept, and sent on a later run.
 
 This module is the receiving side of DMARC reporting.  It reads the flat
 history file written by [OpenDMARC](https://github.com/trusteddomainproject/OpenDMARC),
@@ -145,7 +282,8 @@ you can use that package instead and keep its configuration and service paths.
 
 ### Install the Perl Dependencies
 
-The module needs Perl 5.16 or later with `DBI`, `DBD::SQLite` and `Net::DNS`.
+The module needs Perl 5.16 or later with `DBI`, `DBD::SQLite`, `Net::DNS`,
+`Object::Configure` and `Params::Get`.
 Install them for the same Perl that will run the cron jobs.  Check that Perl
 first:
 
@@ -167,6 +305,9 @@ On Debian or Ubuntu, the package names are usually `libdbi-perl`,
 `libdbd-sqlite3-perl` and `libnet-dns-perl`.  Use the package names and
 package manager for your system.
 
+Your package manager may not have `Object::Configure` and `Params::Get`.
+Install those with `cpanm`, as shown below.
+
 Use `cpanm` when `perl` is not the system Perl RPM, when the package manager
 has no modules for that Perl, or when it is a different Perl such as one
 installed from source or perlbrew.  A module built for another Perl version
@@ -176,7 +317,7 @@ will not load.  Install for that Perl with:
     PERL=/path/to/perl
     $PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
     curl -fsSL https://cpanmin.us -o /tmp/cpanm
-    sudo $PERL /tmp/cpanm DBI DBD::SQLite Net::DNS
+    sudo $PERL /tmp/cpanm DBI DBD::SQLite Net::DNS Object::Configure Params::Get
     $PERL -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 ```
 
@@ -521,10 +662,108 @@ processes mail with a DMARC record.  The database path must be writable by the
 account that runs cron.  The cron file location and layout differ on some
 systems; use the cron configuration for your system.
 
+## Common Pitfalls
+
+### Outside Settings Replace Your Arguments
+
+`new` also reads settings from environment variables and configuration files
+(see [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure)).  They **replace** what your program passes:
+
+1. An environment variable, such as `Mail__DMARC__Reporter__db`, wins over
+everything.
+2. Next comes a configuration file: one named with `config_file`, or files that
+[Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure) finds by itself, for example under `~/.conf`.  A `db`
+entry in a general section (`global` or `UNIVERSAL`) counts too.
+3. The argument you pass is used only if nothing above sets it.
+
+This is also true for `--db` on the command line.  If the wrong database is
+being used, look at the environment and these files first.
+
+Settings for this module are single values.  Sources are not combined: a
+later source replaces the whole value of an earlier one.
+
+### What `Undef` Means
+
+`undef` is Perl's "no value".
+
+- For `db`, `org_name`, `email` and the history path, `undef` is an
+error.
+- For `resolver`, `from`, `date` and `sendmail`, `undef` is the same
+as leaving the argument out, so the default is used.
+- For `dry_run`, `undef` means "no": **the reports are really sent**.
+
+An empty string is not the same as `undef`: `date => ''` is an error.
+
+### Other Surprises
+
+- `send_reports` takes a list of names and values, not a hash reference.
+`new` accepts either.
+- `send_reports` does not die when a report cannot be delivered.  You
+must look at `failed` in the result.
+- `date` is a UTC day, not your local day.
+- A dry run still asks DNS questions, and does not show reports that are
+waiting to be sent again.
+- A skipped domain stays skipped: its messages are not looked at again.
+- A message imported after its day was reported is sent only if you run
+that date again.
+- Use full path names in cron jobs.  A relative name such as
+`dmarc.sqlite` depends on the current directory, and may silently create a new,
+empty database.
+- Always give the history file by the same name.  Two names for one file
+make every message count twice.
+
+## Encoding
+
+A _character string_ is text as Perl understands it, one item per character.
+A _byte string_ is the raw data in a file or on a command line.  UTF-8 is the
+usual way to write characters as bytes.
+
+- `org_name`
+
+    **Any language and emoji are safe**, as a character string.  In a Perl program,
+    `use utf8;` or `Encode::decode` gives you one.  Passing UTF-8 bytes encodes
+    the text twice and garbles it.  `dmarc-send-reports` does this conversion for
+    you: give `--org-name` as UTF-8.  Control characters are refused.
+
+- `email`, `from` and `rua` addresses
+
+    **Printable ASCII only.**  Other characters and emoji are refused, or, in a
+    `rua`, the address is ignored.
+
+- Domain names
+
+    ASCII letters, digits and hyphens.  A domain in another alphabet must be in its
+    `xn--` form (called Punycode), which is how mail servers normally write it.
+
+- The history file
+
+    Read as bytes.  Domain names must be ASCII.  A DKIM selector (the name of a
+    signing key) with non-ASCII bytes appears garbled in the report; real
+    selectors are ASCII.
+
+- File names (`db` and the history path)
+
+    Give UTF-8 byte strings, as they arrive from the command line or the
+    environment.  A Perl character string with accented letters may name a
+    different file from the one you expect.
+
+- Text you get back
+
+    The `xml` of a preview is a character string: set an encoding before printing
+    it, as shown in SYNOPSIS.  Text read back by `pending_reports`, such as
+    `org_name`, is UTF-8 bytes: use `Encode::decode('UTF-8', ...)`.
+
 ## Methods
 
-Every method leaves `$_`, `$!`, `$?` and any running `alarm` as it found
-them, and leaves `$@` alone unless it dies.
+A _method_ is a function called on an object, written
+`$reporter->name(...)`.  When something is wrong, a method _dies_: the
+program stops with a message unless you catch it with `eval`.
+
+No method changes Perl's global variables `$_`, `$!` and `$?`, or a running
+`alarm` timer.  `$@` changes only when a method dies.
+
+The _API SPECIFICATION_ parts describe inputs and outputs in the form used by
+[Params::Validate::Strict](https://metacpan.org/pod/Params%3A%3AValidate%3A%3AStrict) and [Return::Set](https://metacpan.org/pod/Return%3A%3ASet).  You can skip them.
 
 ### New
 
@@ -573,6 +812,7 @@ Creates the database file and any missing tables and columns.
 ```perl
     {
             db => { type => 'string', min => 1 },
+            config_file => { type => 'string', min => 1, optional => 1 },
             resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
     }
 ```
@@ -661,14 +901,6 @@ reached.  On any error nothing is stored.
 
 Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
 
-#### Formal Specification
-
-```
-    Import ≙ [ ΔDatabase; path? : PATH; count! : ℕ |
-            let new == complete(unread(path?)) •
-                    messages' = messages ⁀ valid(new) ∧ count! = #(valid(new)) ]
-```
-
 ### Pending\_Reports
 
 Lists reports that have not been delivered.
@@ -718,14 +950,6 @@ The schema describes the returned list collected into an array.
 #### Messages
 
 None of its own.  Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
-
-#### Formal Specification
-
-```
-    Pending ≙ [ ΞDatabase; rows! : seq Report |
-            ran rows! = { r : reports | r.status ∈ {pending, failed} } ∧
-            ∀ i, j : dom rows! | i < j • (rows! i).id < (rows! j).id ]
-```
 
 ### Send\_Reports
 
@@ -821,7 +1045,7 @@ DNS queries for external reporting addresses, also in a dry run.
             org_name => { type => 'string', min => 1 },
             email => { type => 'string', min => 3 },
             from => { type => 'string', min => 3, optional => 1 },
-            date => { type => 'string', matches => qr/\A\d{4}-\d\d-\d\d\z/, optional => 1 },
+            date => { type => 'string', matches => qr/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, optional => 1 },
             sendmail => { type => 'string', min => 1, optional => 1 },
             dry_run => { type => 'boolean', optional => 1 },
     }
@@ -872,16 +1096,6 @@ These are returned as the `error` of a `failed` item:
 ```
 
 Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
-
-#### Formal Specification
-
-```
-    Send ≙ [ ΔDatabase; date? : DATE; dry? : 𝔹; result! : Result |
-            let U == { m : messages | day(m) = date? ∧ m ∉ ⋃ ran covered } •
-                    (dry? ⇒ reports' = reports ∧ result!.sent = ⟨⟩) ∧
-                    (∀ d : policy⦇U⦈ • d ∈ domains(result!.sent ⁀ result!.failed
-                            ⁀ result!.skipped ⁀ result!.previews)) ]
-```
 
 #### Pseudocode
 
@@ -989,7 +1203,7 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later, DBI, DBD::SQLite and Net::DNS.  It does not check DMARC or DKIM,
+needs Perl 5.16 or later and a few CPAN modules (see INSTALLATION).  It does not check DMARC or DKIM,
 parse received reports or use a database server.  OpenDMARC needs a DKIM
 filter such as OpenDKIM; the INSTALLATION section shows how to install and
 configure both filters.  It stores data in a local SQLite file.
@@ -1014,7 +1228,87 @@ RFC 7489, `dmarc-import-history`, `dmarc-send-reports`.
 
 Nigel Horne, `<njh at nigelhorne.com>`
 
+## State Diagram
+
+A _state_ is the situation something is in.  An arrow shows what moves it to
+another state.
+
+### A Message
+
+```
+      line in the history file
+                 |
+                 | import_history
+                 v
+        +-----------------+  no action line yet, or no newline
+        | complete?       |-------> WAITING: read again by the next
+        +-----------------+         import_history
+                 | yes
+                 v
+        +-----------------+  no valid From: domain, address,
+        | usable?         |-------> IGNORED: never stored
+        +-----------------+         time or job
+                 | yes (stored in the messages table)
+                 v
+        +-----------------+<------- DNS could not answer: the domain is
+        |   UNREPORTED    |         listed in "failed", nothing is stored
+        +-----------------+
+                 | send_reports for the message's UTC day
+                 | (dry_run: no change, only a preview)
+                 |
+          +------+---------------------------+
+          |                                  |
+          | no address may receive it,       | a report is built
+          | or all are too small             | and stored
+          v                                  v
+      SKIPPED (final)                  report: PENDING
+```
+
+### A Report
+
+```
+                      PENDING  (stored, not yet delivered)
+                         |
+                         | sendmail runs, once for each recipient
+              +----------+-----------+
+              |                      |
+              | every one accepted   | one fails
+              v                      v
+            SENT (final)          FAILED (error is saved)
+              ^                      |
+              |                      | next send_reports that is not a
+              +----------------------+ dry run, for any date: only the
+                all the rest accepted  recipients not yet reached
+                                       (still failing: stays FAILED)
+```
+
+If the program stops during sending, the report stays PENDING and the next run
+sends it.  A damaged report row (see MESSAGES under send\_reports) is listed in
+`failed` and keeps its state.
+
+### Transitions
+
+```perl
+    From        Trigger                      To          Effect
+    ----------  ---------------------------  ----------  -------------------------
+    (none)      new                          (ready)     database and tables made
+    history     import_history               UNREPORTED  message stored, position
+                                                         in the file saved
+    history     import_history fails         (history)   nothing is stored
+    UNREPORTED  send_reports, dry_run        UNREPORTED  preview returned
+    UNREPORTED  send_reports, DNS failure    UNREPORTED  listed in failed
+    UNREPORTED  send_reports, no recipient   SKIPPED     reason saved
+    UNREPORTED  send_reports                 PENDING     report saved
+    PENDING     sendmail accepts all         SENT        time of sending saved
+    PENDING     sendmail fails               FAILED      error saved
+    FAILED      later send_reports succeeds  SENT        listed with retried => 1
+    any report  pending_reports              (same)      PENDING and FAILED listed
+```
+
 ## Formal Specification
+
+This part is for readers who know Z notation, a mathematical way to say what an
+operation changes.  You do not need it to use the module.
 
 ### New
 
@@ -1023,7 +1317,33 @@ Nigel Horne, `<njh at nigelhorne.com>`
             db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
 ```
 
-## Licence
+### Import\_History
+
+```
+    Import ≙ [ ΔDatabase; path? : PATH; count! : ℕ |
+            let new == complete(unread(path?)) •
+                    messages' = messages ⁀ valid(new) ∧ count! = #(valid(new)) ]
+```
+
+### Pending\_Reports
+
+```
+    Pending ≙ [ ΞDatabase; rows! : seq Report |
+            ran rows! = { r : reports | r.status ∈ {pending, failed} } ∧
+            ∀ i, j : dom rows! | i < j • (rows! i).id < (rows! j).id ]
+```
+
+### Send\_Reports
+
+```
+    Send ≙ [ ΔDatabase; date? : DATE; dry? : 𝔹; result! : Result |
+            let U == { m : messages | day(m) = date? ∧ m ∉ ⋃ ran covered } •
+                    (dry? ⇒ reports' = reports ∧ result!.sent = ⟨⟩) ∧
+                    (∀ d : policy⦇U⦈ • d ∈ domains(result!.sent ⁀ result!.failed
+                            ⁀ result!.skipped ⁀ result!.previews)) ]
+```
+
+## License and Copyright
 
 Copyright 2026 Nigel Horne.
 
