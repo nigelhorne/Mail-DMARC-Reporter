@@ -33,3 +33,4 @@ Revision history for Mail-DMARC-Reporter
 	- Read the history file without CRLF translation, which broke imports
 	  on Windows.
 	- Run the tests on Windows.
+	- Refuse short IPv4 addresses such as 1.2.3, which Windows accepted.

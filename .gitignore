@@ -14,6 +14,17 @@ cover_html/
 # Devel::NYTProf
 nytprof.out
 
+# Dist::Zilla
+/.build/
+
+# Module::Build
+_build/
+Build
+Build.bat
+
+# Module::Install
+inc/
+
 # ExtUtils::MakeMaker
 /blib/
 /_eumm/
@@ -29,12 +40,14 @@ nytprof.out
 # Carton/Carmel
 /local/
 /.carmel/
+# cpanfile.snapshot should generally be ignored for library code, otherwise included
+# cpanfile.snapshot
 
 # Don't stash the output files
-/t/tmp_*.t
+t/tmp_*.t
 
 schemas/
-.claude
+\.claude
 CLAUDE.md
 
 # make dist / disttest

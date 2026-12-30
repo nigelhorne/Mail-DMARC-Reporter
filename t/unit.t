@@ -599,7 +599,11 @@ subtest 'global state is left alone' => sub {
 		my @after = ($_, $@, $!+0, $?);
 		my $left = alarm(0);
 		is_deeply(\@after, [ 'keep', 'earlier error', ENOENT, 3 ], "$label: \$_, \$\@, \$! and \$?");
-		ok($left > 0 && $left <= $config{'alarm'}, "$label: the alarm is still set");
+		SKIP: {
+			# alarm() on Windows never says how long is left
+			skip('Windows cannot read the alarm', 1) if($^O eq 'MSWin32');
+			ok($left > 0 && $left <= $config{'alarm'}, "$label: the alarm is still set");
+		}
 	};
 	$keeps->('new', sub { $reporter = $CLASS->new('db' => "$dir/global") });
 	$keeps->('import_history', sub { $reporter->import_history($path) });

@@ -894,6 +894,11 @@ mail and you only need aggregate reports.
 
 ## See Also
 
+## See Also
+
+- [Configure an Object at Runtime](https://metacpan.org/pod/Object%3A%3AConfigure)
+- [Test Dashboard](https://nigelhorne.github.io/Mail-DMARC-Reporter/coverage/)
+
 [Mail::DMARC](https://metacpan.org/pod/Mail::DMARC),
 [Mail::DMARC::Report](https://metacpan.org/pod/Mail::DMARC::Report),
 [OpenDMARC](https://github.com/trusteddomainproject/OpenDMARC),
@@ -907,4 +912,6 @@ Nigel Horne, `<njh at nigelhorne.com>`
 
 Copyright 2026 Nigel Horne.
 
-GNU General Public License, version 2, as in the `LICENSE` file.
+Usage is subject to the GPL2 licence terms.
+If you use it,
+please let me know.

@@ -841,6 +841,14 @@ subtest 'IP helpers' => sub {
 	foreach my $ip ($config{'ip'}, 'fe80::1%eth0', 'junk:') {
 		is(Mail::DMARC::Reporter::_normalize_ip($ip), $ip, 'left alone');
 	}
+	{
+		# As on Windows, where the library accepts more than it should
+		my $lenient = mock_scoped("${CLASS}::inet_pton" => sub { return 'packed' });
+		foreach my $ip ('1', '1.2.3', '01.2.3.4', '::ffff:1.2.3') {
+			is(Mail::DMARC::Reporter::_valid_ip($ip), 0, "short or odd form refused: $ip");
+		}
+		is(Mail::DMARC::Reporter::_valid_ip('255.249.199.0'), 1, 'four numbers accepted');
+	}
 	my $broken = mock_scoped("${CLASS}::inet_pton" => sub { die "unsupported\n" });
 	is(Mail::DMARC::Reporter::_valid_ip('::1'), 0, 'a failing inet_pton is not fatal');
 	is(Mail::DMARC::Reporter::_normalize_ip('::1'), '::1', 'for either helper');

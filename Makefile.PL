@@ -16,8 +16,8 @@ if($^O eq 'darwin') {
 
 WriteMakefile(
 	'NAME' => 'Mail::DMARC::Reporter',
+	'ABSTRACT_FROM' => 'lib/Mail/DMARC/Reporter.pm',
 	'VERSION_FROM' => 'lib/Mail/DMARC/Reporter.pm',
-	'ABSTRACT' => 'Create and send DMARC aggregate reports from OpenDMARC history',
 	'AUTHOR' => 'Nigel Horne <njh@nigelhorne.com>',
 	'LICENSE' => 'gpl_2',
 	'MIN_PERL_VERSION' => '5.016',
@@ -66,17 +66,18 @@ WriteMakefile(
 				file => 'lib/Mail/DMARC/Reporter.pm',
 				version => MM->parse_version('lib/Mail/DMARC/Reporter.pm'),
 			},
-		},
-		'resources' => {
-			'homepage' => 'https://metacpan.org/pod/Mail::DMARC::Reporter',
-			'repository' => {
+		}, resources => {
+			homepage => 'https://metacpan.org/pod/Mail::DMARC::Reporter',
+			repository => {
 				type => 'git',
-				url => 'https://example.com/Mail-DMARC-Reporter.git',
-				web => 'https://example.com/Mail-DMARC-Reporter',
-			},
-			'bugtracker' => {
-				web => 'https://example.com/Mail-DMARC-Reporter/issues',
-			},
+				url => 'git://github.com/nigelhorne/Mail-DMARC-Reporter.git',
+				web => 'https://github.com/nigelhorne/Mail-DMARC-Reporter',
+				# license => 'http://dev.perl.org/licenses/',
+			}, bugtracker => {
+				web => 'https://rt.cpan.org/Public/Dist/Display.html?Name=Mail-DMARC-Reporter',
+				# web => 'https://github.com/nigelhorne/Mail-DMARC-Reporter/issues',
+				mailto => 'bug-Mail-DMARC-Reporter@rt.cpan.org'
+			}
 		},
 	},
 );

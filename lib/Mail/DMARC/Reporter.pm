@@ -1206,6 +1206,10 @@ sub _valid_ip
 
 	return 0 unless(defined($ip) && length($ip));
 	return 0 if($ip =~ /[^0-9A-Fa-f:.]/);
+	# inet_pton on Windows also accepts short forms such as 1.2.3, so
+	# insist on four numbers wherever there is an IPv4 address
+	my $octet = qr/(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/;
+	return 0 if($ip !~ /(?:\A|:)$octet(?:\.$octet){3}\z/ && ($ip =~ /\./ || $ip !~ /:/));
 	return 1 if(defined eval { inet_pton(AF_INET, $ip) });
 	return 1 if(defined eval { inet_pton(AF_INET6, $ip) });
 
@@ -2160,6 +2164,16 @@ mail and you only need aggregate reports.
 
 =head1 SEE ALSO
 
+=head1 SEE ALSO
+
+=over 4
+
+=item * L<Configure an Object at Runtime|Object::Configure>
+
+=item * L<Test Dashboard|https://nigelhorne.github.io/Mail-DMARC-Reporter/coverage/>
+
+=back
+
 L<Mail::DMARC|https://metacpan.org/pod/Mail::DMARC>,
 L<Mail::DMARC::Report|https://metacpan.org/pod/Mail::DMARC::Report>,
 L<OpenDMARC|https://github.com/trusteddomainproject/OpenDMARC>,
@@ -2173,6 +2187,8 @@ Nigel Horne, C<< <njh at nigelhorne.com> >>
 
 Copyright 2026 Nigel Horne.
 
-GNU General Public License, version 2, as in the F<LICENSE> file.
+Usage is subject to the GPL2 licence terms.
+If you use it,
+please let me know.
 
 =cut
