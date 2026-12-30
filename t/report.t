@@ -7,7 +7,9 @@ use DBI;
 use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 use MIME::Base64 qw(decode_base64);
 use Time::Local qw(timegm);
-use lib 'lib';
+use lib 'lib', 't/lib';
+
+use FakeSendmail qw(fake_sendmail);
 
 use Mail::DMARC::Reporter;
 
@@ -113,11 +115,7 @@ my $dir = tempdir(CLEANUP => 1);
 my $db = "$dir/dmarc.sqlite";
 my $history = "$dir/history.dat";
 my $out = "$dir/sent.messages";
-my $fake = "$dir/sendmail";
-
-open(my $sfh, '>', $fake) or die "Cannot write $fake: $!";
-print {$sfh} "#!$^X\n";
-print {$sfh} <<'SCRIPT';
+my $fake = fake_sendmail("$dir/sendmail", <<'SCRIPT');
 use strict;
 use warnings;
 my $out = $ENV{'FAKE_SENDMAIL_OUT'} or die "FAKE_SENDMAIL_OUT unset\n";
@@ -129,8 +127,6 @@ print {$fh} "===MESSAGE===\n", $message;
 close($fh);
 exit(0);
 SCRIPT
-close($sfh);
-chmod 0755, $fake;
 
 local $ENV{'FAKE_SENDMAIL_OUT'} = $out;
 delete $ENV{'FAKE_SENDMAIL_FAIL'};

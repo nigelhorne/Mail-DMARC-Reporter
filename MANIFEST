@@ -12,6 +12,7 @@ SECURITY.md
 t/external.t
 t/function.t
 t/import.t
+t/lib/FakeSendmail.pm
 t/locales.t
 t/report.t
 t/unit.t

@@ -200,12 +200,15 @@ sub import_history
 
 	croak 'history path is required' unless(defined($path) && length($path));
 
-	open(my $fh, '<', $path) or croak "Cannot open $path: $!";
-	# A directory can be opened but reads as empty, hiding the mistake
-	if(-d $fh) {
+	# A directory reads as empty on Unix, hiding the mistake, and cannot be
+	# opened on Windows, so report it the same way everywhere
+	if(-d $path) {
 		local $! = EISDIR;
 		croak "Cannot open $path: $!";
 	}
+	# Offsets are saved in bytes, so lines must not be translated: with
+	# CRLF conversion, as on Windows, tell() and read() would disagree
+	open(my $fh, '<:raw', $path) or croak "Cannot open $path: $!";
 	flock($fh, LOCK_SH) or croak "Cannot lock $path: $!";
 	my $lock = $self->_lock_file('import');
 

@@ -25,7 +25,9 @@ use Errno qw(EISDIR ENOENT);
 use File::Temp qw(tempdir);
 use Net::DNS;
 use Scalar::Util qw(weaken);
-use lib 'lib';
+use lib 'lib', 't/lib';
+
+use FakeSendmail qw(fake_sendmail);
 
 use Mail::DMARC::Reporter;
 
@@ -573,21 +575,23 @@ subtest '_deliver_report delivery' => sub {
 	);
 	my $object = reporter();
 	my $script = sub {
-		my $path = write_file("#!/bin/sh\n$_[0]\n");
-		chmod(0755, $path);
-		return $path;
+		return fake_sendmail("$dir/sendmail" . ++$files, $_[0]);
 	};
 
 	{
 		local $SIG{'__WARN__'} = sub { };
 		$object->_deliver_report(report(), "$dir/no-sendmail");
 	}
-	like($errors[-1], qr/\ACannot run \Q$dir\E\/no-sendmail: /, 'a missing program');
-	$object->_deliver_report(report(), $script->('cat >/dev/null; exit 75'));
+	# Windows may hand an unknown program to cmd.exe, which then fails
+	my $missing = $^O eq 'MSWin32'
+		? qr/\A(?:Cannot run |sendmail failed with status )/
+		: qr/\ACannot run \Q$dir\E\/no-sendmail: /;
+	like($errors[-1], $missing, 'a missing program');
+	$object->_deliver_report(report(), $script->('my @mail = <STDIN>; exit 75;'));
 	is($errors[-1], 'sendmail failed with status 75', 'a failing program');
 
 	my $out = "$dir/delivered";
-	my $keep = $script->("cat >'$out'");
+	my $keep = $script->("open(my \$fh, '>', '$out') or die; print {\$fh} <STDIN>;");
 	my @status;
 	{
 		local $\ = 'TRAILER';

@@ -30,3 +30,6 @@ Revision history for Mail-DMARC-Reporter
 	- Add white-box function tests.
 	- Leave the caller's $@, $! and $? alone.
 	- Document each method fully and add black-box unit tests.
+	- Read the history file without CRLF translation, which broke imports
+	  on Windows.
+	- Run the tests on Windows.

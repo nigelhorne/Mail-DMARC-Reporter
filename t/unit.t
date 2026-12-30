@@ -25,7 +25,9 @@ use IO::Uncompress::Gunzip qw(gunzip);
 use MIME::Base64 qw(decode_base64);
 use Net::DNS;
 use Time::Local qw(timegm);
-use lib 'lib';
+use lib 'lib', 't/lib';
+
+use FakeSendmail qw(fake_sendmail);
 
 # Builtins can only be replaced before the module under test is compiled.
 # Each passes through unless a subtest sets its control variable.
@@ -166,15 +168,23 @@ sub write_file
 	return $path;
 }
 
+# A fake sendmail running the given Perl code
 sub script
 {
-	my $path = write_file("#!/bin/sh\n$_[0]\n");
-	chmod(0755, $path);
-	return $path;
+	return fake_sendmail("$dir/sendmail" . ++$serial, $_[0]);
 }
 
-my $ok_sendmail = script('cat >/dev/null');
-my $bad_sendmail = script("cat >/dev/null; exit $config{'exit_status'}");
+# Read the whole message, as sendmail does, before answering
+my $ok_sendmail = script('my @mail = <STDIN>;');
+my $bad_sendmail = script("my \@mail = <STDIN>; exit $config{'exit_status'};");
+
+# What the reason for failing to open a directory is differs between systems
+sub directory_error
+{
+	my $path = shift;
+	open(my $fh, '>>', $path) and die "$path was opened";
+	return "$!";
+}
 
 sub history
 {
@@ -286,7 +296,7 @@ subtest 'import_history' => sub {
 		my ($other, $other_db) = loaded();
 		mkdir("$other_db.import.lock") or die "mkdir: $!";
 		croaks(sub { $other->import_history($path) },
-			"Cannot open lock file $other_db.import.lock: " . errno_text(EISDIR), 'Cannot open lock file');
+			"Cannot open lock file $other_db.import.lock: " . directory_error("$other_db.import.lock"), 'Cannot open lock file');
 	}
 	{
 		local ($fail_seek_at, $seeks) = (1, 0);
@@ -339,7 +349,7 @@ subtest 'send_reports sends, previews and retries' => sub {
 	seen('result: previews');
 
 	my $log = "$dir/args" . ++$serial;
-	my $logger = script("echo \"\$*\" >>'$log'; cat >>'$log'");
+	my $logger = script("open(my \$fh, '>>', '$log') or die; print {\$fh} \"\@ARGV\\n\", <STDIN>;");
 	@flocks = ();
 	my $result = result_ok(send_day($reporter, 'sendmail' => $logger));
 	is($result->{'sent'}[0]{'message_count'}, 1, 'message_count for a new report');
@@ -366,9 +376,10 @@ subtest 'send_reports sends, previews and retries' => sub {
 subtest 'send_reports partial delivery' => sub {
 	my $reporter = loaded(history('rua' => 'mailto:one@example.org,mailto:two@example.org'));
 	my $log = "$dir/partial" . ++$serial;
-	my $first_only = script("if grep -q '^To: two'; then exit 1; fi; echo one >>'$log'");
+	my $first_only = script("exit 1 if(grep { /^To: two/ } <STDIN>);\n"
+		. "open(my \$fh, '>>', '$log') or die; print {\$fh} \"one\\n\";");
 	is(scalar(@{ send_day($reporter, 'sendmail' => $first_only)->{'failed'} }), 1, 'the second fails');
-	my $second = script("grep '^To:' >>'$log'");
+	my $second = script("open(my \$fh, '>>', '$log') or die; print {\$fh} grep { /^To:/ } <STDIN>;");
 	send_day($reporter, 'sendmail' => $second);
 	open(my $fh, '<', $log) or die "Cannot read $log: $!";
 	is_deeply([ <$fh> ], [ "one\n", "To: two\@example.org\n" ], 'only the missing recipient is retried');
@@ -413,7 +424,7 @@ subtest 'send_reports failures' => sub {
 		my ($other, $other_db) = loaded(history());
 		mkdir("$other_db.send.lock") or die "mkdir: $!";
 		croaks(sub { send_day($other) },
-			"Cannot open lock file $other_db.send.lock: " . errno_text(EISDIR), 'Cannot open lock file');
+			"Cannot open lock file $other_db.send.lock: " . directory_error("$other_db.send.lock"), 'Cannot open lock file');
 	}
 	{
 		my $gzip = mock_scoped("${CLASS}::gzip" => sub { $Mail::DMARC::Reporter::GzipError = 'no memory'; return 0 });
@@ -433,11 +444,20 @@ subtest 'send_reports delivery errors' => sub {
 	{
 		local $SIG{'__WARN__'} = sub { };
 		my $error = send_day($reporter, 'sendmail' => "$dir/absent")->{'failed'}[0]{'error'};
-		is($error, "Cannot run $dir/absent: " . errno_text(ENOENT), 'cannot run');
+		if($^O eq 'MSWin32') {
+			# Windows may hand an unknown program to cmd.exe, which then fails
+			like($error, qr/\A(?:Cannot run |sendmail failed with status )/, 'cannot run');
+		} else {
+			is($error, "Cannot run $dir/absent: " . errno_text(ENOENT), 'cannot run');
+		}
 		seen('Cannot run');
 	}
-	is(send_day($reporter, 'sendmail' => script('kill -9 $$'))->{'failed'}[0]{'error'}, 'sendmail failed', 'killed');
-	seen('sendmail failed');
+	SKIP: {
+		# Without signals there is always an exit status to report
+		seen('sendmail failed');
+		skip('Windows has no signals', 1) if($^O eq 'MSWin32');
+		is(send_day($reporter, 'sendmail' => script("kill('KILL', \$\$);"))->{'failed'}[0]{'error'}, 'sendmail failed', 'killed');
+	}
 
 	# Damage the stored report in each documented way
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { 'RaiseError' => 1 });
