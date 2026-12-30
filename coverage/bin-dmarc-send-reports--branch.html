@@ -20,7 +20,7 @@ https://pjcj.net
 <h1>Branch Coverage</h1>
 <table>
 <tr><td class="h" align="right">File:</td><td align="left">bin/dmarc-send-reports</td></tr>
-<tr><td class="h" align="right">Coverage:</td><td align="left" class="c0">60.7%</td></tr>
+<tr><td class="h" align="right">Coverage:</td><td align="left" class="c0">67.9%</td></tr>
 </table>
 <div><br/></div>
 <table>
@@ -28,8 +28,8 @@ https://pjcj.net
 <tr><td class="h"><a id="L23">23</a></td><td class="c0">50</td><td class="c0">T</td><td class="c3">F</td><td class="s">unless &amp;GetOptions(&quot;db=s&quot;, \$opt{&#39;db&#39;}, &quot;org-name=s&quot;, \$opt{&#39;org_name&#39;}, &quot;email=s&quot;, \$opt{&#39;email&#39;}, &quot;from=s&quot;, \$opt{&#39;from&#39;}, &quot;sendmail=s&quot;, \$opt{&#39;sendmail&#39;}, &quot;date=s&quot;, \$opt{&#39;date&#39;}, &quot;dry-run|n&quot;, \$opt{&#39;dry_run&#39;}, &quot;help|h&quot;, \$help)</td></tr>
 <tr><td class="h"><a id="L26">26</a></td><td class="c0">50</td><td class="c0">T</td><td class="c3">F</td><td class="s">if $help</td></tr>
 <tr><td class="h"><a id="L36">36</a></td><td class="c3">100</td><td class="c3">T</td><td class="c3">F</td><td class="s">if defined $opt{$key} and $opt{$key} ne &quot;&quot;</td></tr>
-<tr><td class="h"><a id="L37">37</a></td><td class="c0">50</td><td class="c0">T</td><td class="c3">F</td><td class="s">if defined $ENV{$env{$key}} and $ENV{$env{$key}} ne &quot;&quot;</td></tr>
-<tr><td class="h"><a id="L40">40</a></td><td class="c0">50</td><td class="c0">T</td><td class="c3">F</td><td class="s">if not defined $opt{&#39;sendmail&#39;} or $opt{&#39;sendmail&#39;} eq &quot;&quot;</td></tr>
+<tr><td class="h"><a id="L37">37</a></td><td class="c3">100</td><td class="c3">T</td><td class="c3">F</td><td class="s">if defined $ENV{$env{$key}} and $ENV{$env{$key}} ne &quot;&quot;</td></tr>
+<tr><td class="h"><a id="L40">40</a></td><td class="c3">100</td><td class="c3">T</td><td class="c3">F</td><td class="s">if not defined $opt{&#39;sendmail&#39;} or $opt{&#39;sendmail&#39;} eq &quot;&quot;</td></tr>
 <tr><td class="h"><a id="L42">42</a></td><td class="c0">50</td><td class="c3">T</td><td class="c0">F</td><td class="s">if not defined $opt{&#39;from&#39;} or $opt{&#39;from&#39;} eq &quot;&quot;</td></tr>
 <tr><td class="h"><a id="L45">45</a></td><td class="c0">50</td><td class="c3">T</td><td class="c0">F</td><td class="s">if defined $opt{&#39;org_name&#39;}</td></tr>
 <tr><td class="h"><a id="L52">52</a></td><td class="c0">50</td><td class="c0">T</td><td class="c3">F</td><td class="s">unless defined $opt{&#39;db&#39;} and length $opt{&#39;db&#39;} and defined $opt{&#39;org_name&#39;} and length $opt{&#39;org_name&#39;} and defined $opt{&#39;email&#39;} and length $opt{&#39;email&#39;}</td></tr>
