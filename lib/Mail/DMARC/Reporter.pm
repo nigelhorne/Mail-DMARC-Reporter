@@ -52,6 +52,33 @@ my %config = (
 	'unauthorized' => 'external rua address not authorized',
 );
 
+# One label of a domain name: 1 to 63 characters, no hyphen at either end.
+# The bounded repeat and the fixed last character limit backtracking to 61.
+my $LABEL = qr{ [a-z0-9] (?: [a-z0-9-]{0,61} [a-z0-9] )? }x;
+
+# Labels separated by dots.  A dot cannot be part of a label, so there is only
+# one way to divide a string, and no way to backtrack between labels.
+my $DOMAIN = qr{ \A $LABEL (?: \. $LABEL )* \z }x;
+
+my $ADDRESS = qr{
+	\A
+	[^\@]+                              # the local part
+	\@                                  # the only at sign allowed
+	[A-Za-z0-9]                         # the host starts with a letter or digit
+	(?: [A-Za-z0-9.-]* [A-Za-z0-9] )?   # and ends with one
+	\z
+}x;
+
+# A number from 0 to 255 without a leading zero
+my $OCTET = qr{ 25[0-5] | 2[0-4][0-9] | 1[0-9][0-9] | [1-9]?[0-9] }x;
+
+# Four of them, alone or after the last colon of an IPv6 address
+my $ENDS_IN_IPV4 = qr{
+	(?: \A | : )
+	(?: $OCTET ) (?: \. (?: $OCTET ) ){3}
+	\z
+}x;
+
 my %POLICY_NAMES = (
 	'n' => 'none',
 	'q' => 'quarantine',
@@ -873,7 +900,14 @@ sub import_history
 			$line =~ s/\r?\n\z//;
 			# A key starts in the first column, so one match also rejects
 			# empty and indented lines
-			next unless($line =~ /\A(\S+)(?:\s+(.*))?\z/);
+			# The space and the non-space classes cannot overlap, so
+			# there is one way to match
+			next unless($line =~ m{
+				\A
+				(\S+)                  # the key
+				(?: \s+ (.*) )?        # and, perhaps, its value
+				\z
+			}x);
 			my ($key, $rest) = ($1, $2);
 
 			if($key eq 'job') {
@@ -1844,7 +1878,11 @@ sub _rua_recipients
 	foreach my $line (split(/\n/, $rua // '')) {
 		# RFC 7489 requires a comma inside a URI to be encoded, so
 		# every bare comma separates two URIs.
-		foreach my $uri (split(/\s*,\s*/, $line)) {
+		# The spaces are trimmed afterwards: a separator of /\s*,\s*/ is
+		# retried at every space of a long run, which takes quadratic time
+		foreach my $uri (split(/,/, $line)) {
+			$uri =~ s/\A\s+//;
+			$uri =~ s/\s+\z//;
 			next unless($uri =~ /\Amailto:(.+)\z/i);
 			my $address = $1;
 			$address =~ s/\?.*\z//;
@@ -1976,7 +2014,13 @@ sub _report_records
 		# The first line only, without where it was thrown
 		# An exception may stringify to nothing
 		$rcode = (split(/\n/, "$@"))[0] // '';
-		$rcode =~ s/ at .+ line \d+\.?\z//;
+		$rcode =~ s{
+			[ ]at[ ]
+			(?: (?![ ]at[ ]) . )+   # a file name, stopping at another "at",
+			                        # so each character is read only once
+			[ ]line[ ] [0-9]+ \.?
+			\z
+		}{}x;
 		$rcode ||= 'no reason given';
 	}
 	return (undef, "DNS lookup of $name failed: $rcode")
@@ -2030,7 +2074,7 @@ sub _valid_address
 
 	# The last pattern needs something each side of "@", so "not empty" follows
 	return ($address !~ /[^\x21-\x7e]|[,<>"()\[\]\\]|\A-/
-		&& $address =~ /\A[^\@]+\@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/) ? 1 : 0;
+		&& $address =~ $ADDRESS) ? 1 : 0;
 }
 
 sub _address_domain
@@ -2174,8 +2218,7 @@ sub _valid_ip
 
 	return 0 unless(defined($ip) && $ip !~ /[^0-9A-Fa-f:.]/);
 	# inet_pton on Windows also accepts short forms such as 1.2.3
-	my $octet = qr/(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/;
-	return 0 unless($ip =~ /(?:\A|:)$octet(?:\.$octet){3}\z/ || ($ip =~ /:/ && $ip !~ /\./));
+	return 0 unless($ip =~ $ENDS_IN_IPV4 || ($ip =~ /:/ && $ip !~ /\./));
 
 	return (defined(eval { inet_pton(AF_INET, $ip) })
 		|| defined(eval { inet_pton(AF_INET6, $ip) })) ? 1 : 0;
@@ -2229,7 +2272,7 @@ sub _clean_domain
 	$domain =~ s/\.\z//;
 
 	return (length($domain) <= $config{'max_name'}
-		&& $domain =~ /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\z/)
+		&& $domain =~ $DOMAIN)
 		? $domain : undef;
 }
 

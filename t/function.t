@@ -946,4 +946,27 @@ subtest 'no work that grows with history or repeats itself' => sub {
 	is($built, 1, 'one message for addresses of one length');
 };
 
+# Strategy: inputs that made a pattern take quadratic time, and the spaces
+# that an override may have before its ";"
+subtest 'patterns: long runs and stray spaces' => sub {
+	my $run = 200_000;
+	my $start = time();
+	my @found = Mail::DMARC::Reporter::_rua_recipients('mailto:a@b.example' . (' ' x $run) . 'x,y');
+	is_deeply(\@found, [], 'spaces inside an address make it invalid');
+	my $resolver = mock_scoped('Net::DNS::Resolver::send' => sub { die ' at ' x ($run / 4) . " line x\n" });
+	like((reporter('resolver' => Net::DNS::Resolver->new())->_report_records('a.example', 'b.example'))[1], qr/ line x\z/, 'a long exception');
+	cmp_ok(time() - $start, '<', 10, 'both in linear time');
+
+	@found = Mail::DMARC::Reporter::_rua_recipients(" mailto:a\@b.example , mailto:c\@d.example\t");
+	is_deeply([ map { $_->{'address'} } @found ], [ 'a@b.example', 'c@d.example' ], 'spaces around URIs');
+	@found = Mail::DMARC::Reporter::_apply_override({ 'address' => 'a@x.example' }, 'x.example',
+		[ 'v=DMARC1; rua=mailto:b@x.example ; fo=1' ]);
+	is_deeply([ map { $_->{'address'} } @found ], [ 'b@x.example' ], 'a space before the semicolon');
+
+	undef $resolver;
+	my $other = mock_scoped('Net::DNS::Resolver::send' => sub { die "cannot connect at all at /a/b.pm line 3.\n" });
+	like((reporter('resolver' => Net::DNS::Resolver->new())->_report_records('a.example', 'b.example'))[1], qr/: cannot connect at all\z/,
+		'only the place thrown from is removed');
+};
+
 done_testing();
