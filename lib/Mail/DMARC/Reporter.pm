@@ -22,6 +22,10 @@ use Fcntl qw(:flock SEEK_SET);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use MIME::Base64 qw(decode_base64 encode_base64);
 use Net::DNS;
+use Object::Configure;
+use overload ();
+use Params::Get;
+use Scalar::Util qw(blessed);
 use Socket qw(AF_INET AF_INET6 inet_pton);
 use Time::Local qw(timegm);
 
@@ -54,18 +58,25 @@ my %DKIM_RESULT_NAMES = (
 
 sub new
 {
-	my ($class, %args) = @_;
+	my $class = shift;
+
 	# Success must not disturb the caller's error variables
 	local ($@, $!, $?);
 
-	my $db = $args{'db'};
+	my $params = Params::Get::get_params('db', @_);
+	$params = Object::Configure::configure($class, $params);
+
+	my $db = $params->{'db'};
 	croak 'db is required' unless(defined($db) && length($db));
+	# A reference would become a file called ARRAY(0x...) or the like; only
+	# an object that says what its name is, such as a path object, will do
+	croak 'db must be a file name' if(ref($db) && !(blessed($db) && overload::Method($db, '""')));
 	# DBI splits the data source at semicolons, so another file would be opened
 	croak 'db must not contain a semicolon' if($db =~ /;/);
 
 	my $self = bless {
 		'db' => $db,
-		'resolver' => $args{'resolver'} || Net::DNS::Resolver->new(),
+		'resolver' => $params->{'resolver'} || Net::DNS::Resolver->new(),
 	}, $class;
 
 	$self->{'_dbh'} = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
@@ -1007,14 +1018,26 @@ sub _report_records
 	# A name that cannot exist in DNS cannot hold an agreement
 	return ([], undef) unless(defined(_clean_domain($host)) && length($name) <= 253);
 
-	my $reply = $self->{'resolver'}->send($name, 'TXT');
-	my $rcode = $reply ? $reply->header->rcode() : $self->{'resolver'}->errorstring();
+	# A resolver that dies, or hands back nonsense, has not answered: that
+	# must not stop the reports for other domains
+	my ($rcode, @records);
+	my $answered = eval {
+		my $reply = $self->{'resolver'}->send($name, 'TXT');
+		$rcode = $reply ? $reply->header->rcode() : $self->{'resolver'}->errorstring();
+		if($rcode eq 'NOERROR') {
+			@records = grep { /\Av\s*=\s*DMARC1\s*(?:;|\z)/ }
+				map { join('', $_->txtdata()) }
+				grep { $_->type() eq 'TXT' } $reply->answer();
+		}
+		1;
+	};
+	if(!$answered) {
+		# The first line only, without where it was thrown
+		($rcode) = split(/\n/, $@);
+		$rcode =~ s/ at .+ line \d+\.?\z//;
+	}
 	return (undef, "DNS lookup of $name failed: $rcode")
-		unless($rcode eq 'NOERROR' || $rcode eq 'NXDOMAIN');
-
-	my @records = grep { /\Av\s*=\s*DMARC1\s*(?:;|\z)/ }
-		map { join('', $_->txtdata()) }
-		grep { $_->type() eq 'TXT' } $reply->answer();
+		unless($answered && ($rcode eq 'NOERROR' || $rcode eq 'NXDOMAIN'));
 
 	return (\@records, undef);
 }
@@ -1713,11 +1736,20 @@ Make an object that imports history and sends reports.
 
 =head3 ARGUMENTS
 
-C<db> is the SQLite database file.  It is required and must not contain a
-semicolon.  C<:memory:> gives a temporary database.
+C<db> is the SQLite database file.  It is required, must be a string or an
+object that stringifies to one, and must not contain a semicolon.  C<:memory:> gives a temporary database.
+
+The arguments may be given as a list of names and values or as a hash
+reference, and C<db> may also be given by itself.
 
 C<resolver> is optional.  It is the object used for DNS queries, by default a
 new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
+
+Settings are also read through L<Object::Configure>, from configuration files
+(one may be named with C<config_file>) and from environment variables such as
+C<Mail__DMARC__Reporter__db>.  B<A setting found there replaces the argument
+given to C<new>.>  They are read only when at least one argument is given, if
+only an empty hash reference.
 
 =head3 RETURNS
 
@@ -1730,6 +1762,7 @@ Creates the database file and any missing tables and columns.
 =head3 EXAMPLE
 
 	my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
+	my $temporary = Mail::DMARC::Reporter->new(':memory:');
 
 =head3 API SPECIFICATION
 
@@ -1747,10 +1780,13 @@ Creates the database file and any missing tables and columns.
 =head3 MESSAGES
 
 	Message                          Meaning                  Resolution
-	db is required                   No db was given          Pass db
+	Usage: ...::new(db => $val)      No arguments at all      Pass db
+	db is required                   db is empty              Pass db
+	db must be a file name           db is a reference        Pass a string
 	db must not contain a semicolon  DBI would split it       Rename the file
 
-Errors from L<DBI> are passed on.
+Errors from L<DBI> are passed on, as are those from L<Object::Configure>,
+such as for a C<config_file> that does not exist.
 
 =head3 FORMAL SPECIFICATION
 
@@ -2131,6 +2167,11 @@ not processed.
 
 =item *
 
+There is no time limit on C<sendmail>.  If it never finishes, neither does the
+run, and later runs wait for the send lock.
+
+=item *
+
 Percent-encoded characters in C<rua> addresses are not decoded.
 
 =item *
@@ -2161,8 +2202,6 @@ configure both filters.  It stores data in a local SQLite file.
 Use C<Mail::DMARC> if you want validation and reporting in one package, or if
 you do not use OpenDMARC.  Use this module if OpenDMARC already checks your
 mail and you only need aggregate reports.
-
-=head1 SEE ALSO
 
 =head1 SEE ALSO
 

@@ -14,7 +14,10 @@ requires 'Getopt::Long';
 requires 'IO::Compress::Gzip';
 requires 'MIME::Base64';
 requires 'Net::DNS';
+requires 'Object::Configure';
+requires 'Params::Get';
 requires 'Pod::Usage';
+requires 'Scalar::Util';
 requires 'Socket';
 requires 'Time::Local';
 
@@ -32,7 +35,9 @@ on 'test' => sub {
 	requires 'Test::Mockingbird';
 	requires 'Test::More';
 	requires 'Test::Most';
+	requires 'Test::Permissions';
 	requires 'Test::Returns';
+	requires 'Test::Without::Module';
 };
 
 on 'develop' => sub {

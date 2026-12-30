@@ -75,7 +75,9 @@ Readonly::Hash my %config => (
 
 # Every documented outcome.  A test removes its entry when it sees it.
 my %ledger = map { $_ => 1 } (
+	'Usage',
 	'db is required',
+	'db must be a file name',
 	'db must not contain a semicolon',
 	'history path is required',
 	'Cannot open',
@@ -255,8 +257,14 @@ subtest 'new' => sub {
 	ok(-e $db, 'the database file is created');
 	lives_ok { $CLASS->new('db' => $db) } 'and can be opened again';
 
-	croaks(sub { $CLASS->new() }, 'db is required', 'db is required');
+	isa_ok($CLASS->new(':memory:'), $CLASS, 'db given by itself');
+	isa_ok($CLASS->new({ 'db' => ':memory:' }), $CLASS, 'db given in a hash reference');
+
+	# The rest of this message, and its trace, belong to Params::Get
+	throws_ok { $CLASS->new() } qr/\AUsage: \S*${CLASS}::new\b/, 'no arguments';
+	seen('Usage');
 	croaks(sub { $CLASS->new('db' => '') }, 'db is required', 'db is required');
+	croaks(sub { $CLASS->new('db' => [1]) }, 'db must be a file name', 'db must be a file name');
 	croaks(sub { $CLASS->new('db' => 'a;b') }, 'db must not contain a semicolon', 'db must not contain a semicolon');
 
 	my $connect = mock_scoped('DBI::connect' => sub { die "disk on fire\n" });

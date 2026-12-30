@@ -444,11 +444,20 @@ Make an object that imports history and sends reports.
 
 #### Arguments
 
-`db` is the SQLite database file.  It is required and must not contain a
-semicolon.  `:memory:` gives a temporary database.
+`db` is the SQLite database file.  It is required, must be a string or an
+object that stringifies to one, and must not contain a semicolon.  `:memory:` gives a temporary database.
+
+The arguments may be given as a list of names and values or as a hash
+reference, and `db` may also be given by itself.
 
 `resolver` is optional.  It is the object used for DNS queries, by default a
 new [Net::DNS::Resolver](https://metacpan.org/pod/Net%3A%3ADNS%3A%3AResolver).  It must have the `send` and `errorstring` methods.
+
+Settings are also read through [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure), from configuration files
+(one may be named with `config_file`) and from environment variables such as
+`Mail__DMARC__Reporter__db`.  **A setting found there replaces the argument
+given to `new`.**  They are read only when at least one argument is given, if
+only an empty hash reference.
 
 #### Returns
 
@@ -462,6 +471,7 @@ Creates the database file and any missing tables and columns.
 
 ```perl
     my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
+    my $temporary = Mail::DMARC::Reporter->new(':memory:');
 ```
 
 #### Api Specification
@@ -483,13 +493,16 @@ Creates the database file and any missing tables and columns.
 
 #### Messages
 
-```
+```perl
     Message                          Meaning                  Resolution
-    db is required                   No db was given          Pass db
+    Usage: ...::new(db => $val)      No arguments at all      Pass db
+    db is required                   db is empty              Pass db
+    db must be a file name           db is a reference        Pass a string
     db must not contain a semicolon  DBI would split it       Rename the file
 ```
 
-Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
+Errors from [DBI](https://metacpan.org/pod/DBI) are passed on, as are those from [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure),
+such as for a `config_file` that does not exist.
 
 #### Formal Specification
 
@@ -866,6 +879,8 @@ named by two different paths is imported twice.
 every run with no limit.
 - An error while storing one domain's report stops the run, so later domains are
 not processed.
+- There is no time limit on `sendmail`.  If it never finishes, neither does the
+run, and later runs wait for the send lock.
 - Percent-encoded characters in `rua` addresses are not decoded.
 - `org_name` must be a character string.  A string of UTF-8 bytes is encoded a
 second time.
@@ -891,8 +906,6 @@ configure both filters.  It stores data in a local SQLite file.
 Use `Mail::DMARC` if you want validation and reporting in one package, or if
 you do not use OpenDMARC.  Use this module if OpenDMARC already checks your
 mail and you only need aggregate reports.
-
-## See Also
 
 ## See Also
 

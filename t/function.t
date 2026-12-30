@@ -20,6 +20,7 @@ use Test::Returns;
 use Test::Memory::Cycle;
 use Readonly;
 
+use Cwd qw(getcwd);
 use Digest::MD5 qw(md5_hex);
 use Errno qw(EISDIR ENOENT);
 use File::Temp qw(tempdir);
@@ -133,10 +134,35 @@ sub target
 	}
 }
 
+# A stand-in for a path object such as Path::Tiny
+{
+	package Local::Path;
+	use overload '""' => sub { return $_[0]->{'name'} }, 'fallback' => 1;
+}
+
 # Strategy: hostile constructor arguments, then a failing database
 subtest 'new' => sub {
-	foreach my $case (['missing', []], ['undef', [ 'db' => undef ]], ['empty', [ 'db' => '' ]]) {
+	# With nothing to go on, Params::Get reports how to call new()
+	throws_ok { $CLASS->new() } qr/\AUsage: \S*${CLASS}::new\b/, 'no arguments are refused';
+	foreach my $case (['undef', [ 'db' => undef ]], ['empty', [ 'db' => '' ]]) {
 		throws_ok { $CLASS->new(@{$case->[1]}) } qr/\Adb is required at /, "$case->[0] db is refused";
+	}
+
+	foreach my $ref ([1], \'name', sub { }, bless({}, 'No::Stringification')) {
+		throws_ok { $CLASS->new('db' => $ref) } qr/\Adb must be a file name at /, ref($ref) . ' is refused';
+	}
+	{
+		# Keep the file that this makes out of the source tree
+		my $path = bless({ 'name' => "$dir/object.db" }, 'Local::Path');
+		lives_ok { $CLASS->new('db' => $path) } 'an object with a name is accepted';
+		ok(-e "$dir/object.db", 'and used as the file name');
+	}
+	{
+		my $start = getcwd();
+		chdir($dir) or die "chdir: $!";
+		lives_ok { $CLASS->new('db' => '0') } 'a database may be called 0';
+		ok(-e "$dir/0", 'and is made');
+		chdir($start) or die "chdir: $!";
 	}
 
 	my $connect = mock_scoped('DBI::connect' => sub { die "no database\n" });
@@ -734,7 +760,9 @@ subtest '_report_records' => sub {
 
 	my $dies = bless {}, 'Fake::Dies';
 	{ no warnings 'once'; *Fake::Dies::send = sub { die "socket\n" }; }
-	throws_ok { reporter('resolver' => $dies)->_report_records('a.example', 'b.example') } qr/\Asocket\n\z/, 'resolver failure is not hidden';
+	is_deeply([ reporter('resolver' => $dies)->_report_records('a.example', 'b.example') ],
+		[ undef, 'DNS lookup of a.example._report._dmarc.b.example failed: socket' ],
+		'a resolver that dies is reported as a failed lookup');
 };
 
 # Strategy: an override must never move reports to another host

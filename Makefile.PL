@@ -43,8 +43,11 @@ WriteMakefile(
 		'IO::Compress::Gzip' => 0,
 		'MIME::Base64' => 0,
 		'Net::DNS' => 0,
+		'Object::Configure' => 0,
+		'Params::Get' => 0,
 		'Socket' => 0,
 		'Pod::Usage' => 0,
+		'Scalar::Util' => 0,
 		'Time::Local' => 0,
 	},
 	TEST_REQUIRES => {
@@ -58,6 +61,8 @@ WriteMakefile(
 		'Test::More' => 0,
 		'Test::Most' => 0,
 		'Test::Returns' => 0,
+		'Test::Permissions' => 0,
+		'Test::Without::Module' => 0,
 	},
 	META_MERGE => {
 		'meta-spec' => { version => 2 },

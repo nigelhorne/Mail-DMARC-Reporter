@@ -1,3 +1,5 @@
+.pod2github-header.md
+.pod2github.yml
 bin/dmarc-import-history
 bin/dmarc-send-reports
 Changes
@@ -12,6 +14,7 @@ SECURITY.md
 t/external.t
 t/function.t
 t/import.t
+t/integration.t
 t/lib/FakeSendmail.pm
 t/locales.t
 t/report.t
