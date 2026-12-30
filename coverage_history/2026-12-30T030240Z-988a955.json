@@ -1,0 +1,1008 @@
+{
+   "runs" : [
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599797.68527,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "-e",
+         "start" : 1798599770.288,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599770.40088,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "-e",
+         "start" : 1798599770.40078,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599770.66128,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/all-fuzz.t",
+         "start" : 1798599770.66103,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599779.79101,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/edge_cases.t",
+         "start" : 1798599771.0455,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599771.22452,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599771.22438,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599771.41868,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599771.41853,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599771.66164,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599771.66149,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599771.85872,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599771.85857,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599772.14918,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599772.14904,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599772.30013,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599772.29998,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599772.48355,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599772.48341,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599772.66449,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599772.66433,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599772.81236,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599772.8122,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599773.00637,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599773.00623,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599778.48793,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599778.48778,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599778.83858,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599778.83843,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599778.96953,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599778.96938,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599779.28817,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/VjxepIk_iy/item1.send",
+         "start" : 1798599779.28801,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599780.45586,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/external.t",
+         "start" : 1798599780.38608,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599781.65793,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/function.t",
+         "start" : 1798599780.99208,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599781.39554,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/MPUoIsN48p/sendmail8",
+         "start" : 1798599781.39539,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599781.52795,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/MPUoIsN48p/sendmail9",
+         "start" : 1798599781.52773,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599782.54378,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/import.t",
+         "start" : 1798599782.42217,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599790.11404,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/integration.t",
+         "start" : 1798599783.02998,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599783.28294,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item12.send",
+         "start" : 1798599783.28271,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599783.61174,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item12.send",
+         "start" : 1798599783.61156,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.12644,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item26.send",
+         "start" : 1798599784.1263,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.27427,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item28.send",
+         "start" : 1798599784.27405,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.50267,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item37.send",
+         "start" : 1798599784.50245,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.64104,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item37.send",
+         "start" : 1798599784.64086,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.80167,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item37.send",
+         "start" : 1798599784.80153,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599784.94016,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item37.send",
+         "start" : 1798599784.93997,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599785.07895,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item39.send",
+         "start" : 1798599785.07871,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599785.31586,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item52.send",
+         "start" : 1798599785.31563,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599785.48254,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599785.48231,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599785.6275,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599785.62733,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599785.85456,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599785.85437,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599786.09139,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599786.09122,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599786.2585,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599786.25832,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599786.40412,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item62.send",
+         "start" : 1798599786.40394,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599786.60562,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item74.send",
+         "start" : 1798599786.60538,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599786.96461,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item83.pl",
+         "start" : 1798599786.93115,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599787.56741,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item83.pl",
+         "start" : 1798599787.425,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599788.11441,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item83.pl",
+         "start" : 1798599788.06839,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599788.61672,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item83.pl",
+         "start" : 1798599788.58355,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599789.12794,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "bin/dmarc-import-history",
+         "start" : 1798599789.09978,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599789.78192,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "bin/dmarc-send-reports",
+         "start" : 1798599789.61549,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599789.74745,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/kNWhWRTtw8/item98.send",
+         "start" : 1798599789.74723,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599790.70906,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/locales.t",
+         "start" : 1798599790.68774,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599794.07774,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/report.t",
+         "start" : 1798599791.21786,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599791.36529,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599791.36513,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599791.50407,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599791.50396,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599791.66725,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599791.66714,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599791.80688,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599791.80676,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599791.96359,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599791.96352,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599792.10508,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599792.10496,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599792.34497,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599792.34482,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599792.50533,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599792.50518,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599792.64825,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599792.64815,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599793.06342,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "bin/dmarc-send-reports",
+         "start" : 1798599793.04251,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599793.85166,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "bin/dmarc-send-reports",
+         "start" : 1798599793.55366,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599793.68702,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599793.68687,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599793.82352,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/B1drED5wDY/sendmail",
+         "start" : 1798599793.82341,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599797.39769,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "t/unit.t",
+         "start" : 1798599794.66183,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599794.87267,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail2",
+         "start" : 1798599794.87253,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.01193,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail2",
+         "start" : 1798599795.01179,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.14992,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail1",
+         "start" : 1798599795.14978,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.28283,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail1",
+         "start" : 1798599795.28268,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.43944,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail20",
+         "start" : 1798599795.4392,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.65764,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail2",
+         "start" : 1798599795.65747,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.7967,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail1",
+         "start" : 1798599795.79656,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599795.9496,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail28",
+         "start" : 1798599795.94937,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599796.08591,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail28",
+         "start" : 1798599796.08574,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599796.22361,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail29",
+         "start" : 1798599796.22342,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599796.42857,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail1",
+         "start" : 1798599796.42842,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599796.78339,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail1",
+         "start" : 1798599796.78323,
+         "version" : "0.001.0"
+      },
+      {
+         "OS" : "linux",
+         "abstract" : "create and send DMARC aggregate reports from OpenDMARC history",
+         "dir" : "/home/runner/work/Mail-DMARC-Reporter/Mail-DMARC-Reporter",
+         "finish" : 1798599797.32248,
+         "name" : "Mail-DMARC-Reporter",
+         "perl" : "5.40.5",
+         "run" : "/tmp/T_79aPx0J9/sendmail2",
+         "start" : 1798599797.32235,
+         "version" : "0.001.0"
+      }
+   ],
+   "summary" : {
+      "/tmp/B1drED5wDY/sendmail" : {},
+      "/tmp/MPUoIsN48p/sendmail9" : {},
+      "/tmp/T_79aPx0J9/sendmail1" : {},
+      "/tmp/T_79aPx0J9/sendmail2" : {},
+      "/tmp/T_79aPx0J9/sendmail20" : {},
+      "/tmp/T_79aPx0J9/sendmail28" : {},
+      "/tmp/T_79aPx0J9/sendmail29" : {},
+      "/tmp/kNWhWRTtw8/item12.send" : {},
+      "/tmp/kNWhWRTtw8/item26.send" : {},
+      "/tmp/kNWhWRTtw8/item28.send" : {},
+      "/tmp/kNWhWRTtw8/item37.send" : {},
+      "/tmp/kNWhWRTtw8/item39.send" : {},
+      "/tmp/kNWhWRTtw8/item52.send" : {},
+      "/tmp/kNWhWRTtw8/item62.send" : {},
+      "/tmp/kNWhWRTtw8/item74.send" : {},
+      "/tmp/kNWhWRTtw8/item83.pl" : {},
+      "/tmp/kNWhWRTtw8/item98.send" : {},
+      "Total" : {
+         "branch" : {
+            "covered" : 344,
+            "error" : 28,
+            "percentage" : 92.4731182795699,
+            "total" : 372,
+            "uncoverable" : 0
+         },
+         "condition" : {
+            "covered" : 246,
+            "error" : 74,
+            "percentage" : 76.875,
+            "total" : 320,
+            "uncoverable" : 0
+         },
+         "statement" : {
+            "covered" : 818,
+            "error" : 21,
+            "percentage" : 97.4970202622169,
+            "total" : 839
+         },
+         "subroutine" : {
+            "covered" : 85,
+            "error" : 1,
+            "percentage" : 98.8372093023256,
+            "total" : 86
+         },
+         "total" : {
+            "covered" : 1493,
+            "error" : 124,
+            "percentage" : 92.3314780457638,
+            "total" : 1617,
+            "uncoverable" : 0
+         }
+      },
+      "bin/dmarc-import-history" : {
+         "branch" : {
+            "covered" : 8,
+            "error" : 8,
+            "percentage" : 50,
+            "total" : 16,
+            "uncoverable" : 0
+         },
+         "condition" : {
+            "covered" : 7,
+            "error" : 14,
+            "percentage" : 33.3333333333333,
+            "total" : 21,
+            "uncoverable" : 0
+         },
+         "statement" : {
+            "covered" : 40,
+            "error" : 8,
+            "percentage" : 83.3333333333333,
+            "total" : 48
+         },
+         "subroutine" : {
+            "covered" : 7,
+            "percentage" : 100,
+            "total" : 7
+         },
+         "total" : {
+            "covered" : 62,
+            "error" : 30,
+            "percentage" : 67.3913043478261,
+            "total" : 92,
+            "uncoverable" : 0
+         }
+      },
+      "bin/dmarc-send-reports" : {
+         "branch" : {
+            "covered" : 19,
+            "error" : 9,
+            "percentage" : 67.8571428571429,
+            "total" : 28,
+            "uncoverable" : 0
+         },
+         "condition" : {
+            "covered" : 13,
+            "error" : 20,
+            "percentage" : 39.3939393939394,
+            "total" : 33,
+            "uncoverable" : 0
+         },
+         "statement" : {
+            "covered" : 68,
+            "error" : 12,
+            "percentage" : 85,
+            "total" : 80
+         },
+         "subroutine" : {
+            "covered" : 8,
+            "percentage" : 100,
+            "total" : 8
+         },
+         "total" : {
+            "covered" : 108,
+            "error" : 41,
+            "percentage" : 72.4832214765101,
+            "total" : 149,
+            "uncoverable" : 0
+         }
+      },
+      "lib/Mail/DMARC/Reporter.pm" : {
+         "branch" : {
+            "covered" : 317,
+            "error" : 11,
+            "percentage" : 96.6463414634146,
+            "total" : 328,
+            "uncoverable" : 0
+         },
+         "condition" : {
+            "covered" : 226,
+            "error" : 40,
+            "percentage" : 84.9624060150376,
+            "total" : 266,
+            "uncoverable" : 0
+         },
+         "statement" : {
+            "covered" : 710,
+            "error" : 1,
+            "percentage" : 99.85935302391,
+            "total" : 711
+         },
+         "subroutine" : {
+            "covered" : 70,
+            "error" : 1,
+            "percentage" : 98.5915492957747,
+            "total" : 71
+         },
+         "total" : {
+            "covered" : 1323,
+            "error" : 53,
+            "percentage" : 96.1482558139535,
+            "total" : 1376,
+            "uncoverable" : 0
+         }
+      }
+   }
+}
