@@ -1112,7 +1112,7 @@ is( func(VALUE_AT_BOUNDARY), EXPECTED, &#39;Test boundary behaviour&#39; );
 </span><span class="">  742: 
 </span><span class="">  743: 	# Only the few waiting reports, so that they are found without reading
 </span><span class="">  744: 	# every report ever made.  SQLite before 3.8 cannot do this.
-</span><span class="survived-3 tooltip" data-tooltip="Boundary mutation survived. Add tests around edge values (e.g. min, max, off-by-one). Mutation survived. Add targeted tests to validate this branch.">  745: 	if(version-&gt;parse($dbh-&gt;{&#39;sqlite_version&#39;}) &gt;= version-&gt;parse(&#39;3.8.0&#39;)) {
+</span><span class="survived-3 tooltip" data-tooltip="Mutation survived. Add targeted tests to validate this branch. Boundary mutation survived. Add tests around edge values (e.g. min, max, off-by-one).">  745: 	if(version-&gt;parse($dbh-&gt;{&#39;sqlite_version&#39;}) &gt;= version-&gt;parse(&#39;3.8.0&#39;)) {
 </span>
 					<details class="mutant-details">
 					<summary>Mutants (Total: 4, Killed: 0, Survived: 4)</summary>
@@ -1443,7 +1443,7 @@ is( func(VALUE_AT_BOUNDARY), EXPECTED, &#39;Test boundary behaviour&#39; );
 </span><span class="killed tooltip" data-tooltip="Mutations here were killed. Tests are effectively covering this logic."> 1014: 			return ($length &gt; $config{&#39;max_line&#39;} ? &quot;\n&quot; : $line, $length);
 </span><p> <b> Mutants (Total: 3, Killed: 3, Survived: 0)</b><p><span class=""> 1015: 		}
 </span><span class=""> 1016: 		# Too long already: count it, but do not keep it
-</span><span class="survived-3 tooltip" data-tooltip="Mutation survived. Add targeted tests to validate this branch. Boundary mutation survived. Add tests around edge values (e.g. min, max, off-by-one)."> 1017: 		if(length($$buffer) &gt; $config{&#39;max_line&#39;}) {
+</span><span class="survived-3 tooltip" data-tooltip="Boundary mutation survived. Add tests around edge values (e.g. min, max, off-by-one). Mutation survived. Add targeted tests to validate this branch."> 1017: 		if(length($$buffer) &gt; $config{&#39;max_line&#39;}) {
 </span>
 					<details class="mutant-details">
 					<summary>Mutants (Total: 4, Killed: 0, Survived: 4)</summary>
@@ -2527,7 +2527,7 @@ is( func(VALUE_AT_BOUNDARY), EXPECTED, &#39;Test boundary behaviour&#39; );
 </span><span class=""> 1975: 	$report-&gt;{&#39;recipients&#39;} = join(&#39;, &#39;, @keep);
 </span><span class=""> 1976: 	$self-&gt;{&#39;_dbh&#39;}-&gt;do(&#39;UPDATE reports SET recipients = ? WHERE id = ?&#39;,
 </span><span class=""> 1977: 		undef, $report-&gt;{&#39;recipients&#39;}, $report-&gt;{&#39;id&#39;});
-</span><span class="survived-2 tooltip" data-tooltip="Return value mutation survived. Add tests asserting exact return values. Boolean logic mutation survived. Add tests covering both true and false paths."> 1978: 	return 1 if(@keep);
+</span><span class="survived-2 tooltip" data-tooltip="Boolean logic mutation survived. Add tests covering both true and false paths. Return value mutation survived. Add tests asserting exact return values."> 1978: 	return 1 if(@keep);
 </span>
 					<details class="mutant-details">
 					<summary>Mutants (Total: 2, Killed: 0, Survived: 2)</summary>
