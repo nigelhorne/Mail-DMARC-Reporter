@@ -158,10 +158,10 @@
 
 <tbody>
 
-<tr class="low"><td><a href="bin-dmarc-send-reports.html" title="View coverage line by line" target="_blank">bin/dmarc-send-reports</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/311af94aa032597d9c803f74f87629383f960a5a/bin/dmarc-send-reports" class="icon-link" title="View source on GitHub">&#128269;</a><canvas class="sparkline" width="80" height="20" data-points="69.8"></canvas></td><td>85.0</td><td>60.7</td><td>33.3</td><td>100.0</td><td><span class="coverage-badge badge-bad" title="Needs improvement">69.8%</span></td><td class="neutral" title="Previous: 69.8%">&#9679; 0.0%</td></tr>
-<tr class="high"><td><a href="lib-Mail-DMARC-Reporter-pm.html" title="View coverage line by line" target="_blank">lib/Mail/DMARC/Reporter.pm</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/311af94aa032597d9c803f74f87629383f960a5a/lib/Mail/DMARC/Reporter.pm" class="icon-link" title="View source on GitHub">&#128269;</a><canvas class="sparkline" width="80" height="20" data-points="95.6"></canvas></td><td>99.8</td><td>97.1</td><td>81.7</td><td>98.4</td><td><span class="coverage-badge badge-good" title="Excellent coverage">95.6%</span></td><td class="neutral" title="Previous: 95.6%">&#9679; 0.0%</td></tr>
+<tr class="low"><td><a href="bin-dmarc-send-reports.html" title="View coverage line by line" target="_blank">bin/dmarc-send-reports</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/cf303964300ad8f61c1c49ec373bb89b4a66db7d/bin/dmarc-send-reports" class="icon-link" title="View source on GitHub">&#128269;</a><canvas class="sparkline" width="80" height="20" data-points="69.8,69.8"></canvas></td><td>85.0</td><td>60.7</td><td>33.3</td><td>100.0</td><td><span class="coverage-badge badge-bad" title="Needs improvement">69.8%</span></td><td class="neutral" title="Previous: 69.8%">&#9679; 0.0%</td></tr>
+<tr class="high"><td><a href="lib-Mail-DMARC-Reporter-pm.html" title="View coverage line by line" target="_blank">lib/Mail/DMARC/Reporter.pm</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/cf303964300ad8f61c1c49ec373bb89b4a66db7d/lib/Mail/DMARC/Reporter.pm" class="icon-link" title="View source on GitHub">&#128269;</a><canvas class="sparkline" width="80" height="20" data-points="95.6,95.6"></canvas></td><td>99.8</td><td>97.1</td><td>82.2</td><td>98.4</td><td><span class="coverage-badge badge-good" title="Excellent coverage">95.6%</span></td><td class="neutral" title="Previous: 95.6%">&#9679; 0.0%</td></tr>
 <tr class="summary-row nosort"><td colspan="2"><strong>Summary</strong></td><td colspan="2">2 files</td><td colspan="3">Avg: 82%, Low: 1</td></tr>
-<tr class="high nosort"><td><strong>Total</strong></td><td>92.4</td><td>78.9</td><td>57.5</td><td>99.2</td><td colspan="2"><strong>82.7</strong></td></tr>
+<tr class="high nosort"><td><strong>Total</strong></td><td>92.4</td><td>78.9</td><td>57.8</td><td>99.2</td><td colspan="2"><strong>82.7</strong></td></tr>
 </tbody></table>
 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1em;">
 	<div>
@@ -209,7 +209,7 @@ function linearRegression(data) {
 
 
 const dataPoints = [ { x: "2026-12-29T19:35:40-05:00", y: 82.7048366043272, delta: 0, url: "https://github.com/nigelhorne/Mail-DMARC-Reporter/commit/4255a73dc9a24115f8d41a94e088fe2310f673b3", label: "2026-12-29T19:35:40-05:00", pointBackgroundColor: "gray", comment: "Added unit tests" },
-{ x: "2026-12-30T01:04:32+00:00", y: 82.7048366043272, delta: 0.0, url: "https://github.com/nigelhorne/Mail-DMARC-Reporter/commit/311af94aa032597d9c803f74f87629383f960a5a", label: "2026-12-30T01:04:32+00:00", pointBackgroundColor: "gray", comment: "Current run" } ];
+{ x: "2026-12-30T01:19:58+00:00", y: 82.7235609409717, delta: 0.0, url: "https://github.com/nigelhorne/Mail-DMARC-Reporter/commit/cf303964300ad8f61c1c49ec373bb89b4a66db7d", label: "2026-12-30T01:19:58+00:00", pointBackgroundColor: "gray", comment: "More CI fixes" } ];
 const regressionPoints = linearRegression(dataPoints);
 // Try to register the zoom plugin (handles different UMD builds)
 (function registerZoomPlugin(){
@@ -685,10 +685,10 @@ function refresh(){
 <h2>Mutation Report</h2>
 <h3>Mutation Summary</h3>
 <ul>
-<li><b>Score</b>: 93.18%</li>
-<li><b>Total</b>: 220</li>
+<li><b>Score</b>: 93.24%</li>
+<li><b>Total</b>: 222</li>
 <li><b>Killed</b>: 
-205
+207
 </li>
 <li><b>Survived</b>: 
 15
@@ -717,22 +717,22 @@ function refresh(){
 </thead>
 <tbody>
 
-<tr class="high"><td><a href="mutation_html/lib/Mail/DMARC/Reporter.pm.html" title="View mutation line by line" target="_blank">lib/Mail/DMARC/Reporter.pm</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/311af94aa032597d9c803f74f87629383f960a5a/lib/Mail/DMARC/Reporter.pm" class="icon-link" title="View source on GitHub">&#128269;</a></td><td>220</td><td>205</td><td>15</td><td>0</td><td><span class="coverage-badge badge-good" title="Excellent">93.2%</span></td><td><span class="coverage-badge badge-bad" title="Needs improvement">201</span></td><td><span class="coverage-badge badge-good" title="Excellent">99.8%</span> / <span class="coverage-badge badge-good" title="Excellent">97.1%</span> / <span class="coverage-badge badge-good" title="Excellent">100.0%</span></td><td><span class="coverage-badge badge-good" title="Low duplication">0.0%</span></td></tr>
+<tr class="high"><td><a href="mutation_html/lib/Mail/DMARC/Reporter.pm.html" title="View mutation line by line" target="_blank">lib/Mail/DMARC/Reporter.pm</a> <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/blob/cf303964300ad8f61c1c49ec373bb89b4a66db7d/lib/Mail/DMARC/Reporter.pm" class="icon-link" title="View source on GitHub">&#128269;</a></td><td>222</td><td>207</td><td>15</td><td>0</td><td><span class="coverage-badge badge-good" title="Excellent">93.2%</span></td><td><span class="coverage-badge badge-bad" title="Needs improvement">204</span></td><td><span class="coverage-badge badge-good" title="Excellent">99.8%</span> / <span class="coverage-badge badge-good" title="Excellent">97.1%</span> / <span class="coverage-badge badge-good" title="Excellent">100.0%</span></td><td><span class="coverage-badge badge-good" title="Low duplication">0.0%</span></td></tr>
 </tbody></table>
 
 <h2>Structural Coverage (Approximate)</h2>
 <div class='summary'>
-Statement Coverage: 98.10% (672 / 685)<br>
-Branch Coverage: 93.67% (281 / 300)<br>
+Statement Coverage: 98.11% (674 / 687)<br>
+Branch Coverage: 93.71% (283 / 302)<br>
 <em>Approximate LCSAJ derived from branch and statement coverage.</em>
 </div>
 <h2>Executive Summary</h2>
 <div class='summary'>
-Tests execute 98.10% of the code and detect 93.18% of injected faults.
+Tests execute 98.11% of the code and detect 93.24% of injected faults.
 </div>
 <footer>
 	<p>Project: <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter">Mail-DMARC-Reporter</a></p>
-	<p><em>Last updated: 2026-12-30 01:04:26 - <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/commit/311af94aa032597d9c803f74f87629383f960a5a">commit <code>311af94</code></a></em></p>
+	<p><em>Last updated: 2026-12-30 01:15:37 - <a href="https://github.com/nigelhorne/Mail-DMARC-Reporter/commit/cf303964300ad8f61c1c49ec373bb89b4a66db7d">commit <code>cf30396</code></a></em></p>
 	<p style="float: right; font-size: 0.85em; color: #999;">Powered by <a href="https://metacpan.org/dist/App-Test-Generator">App::Test::Generator 0.57</a></p>
 </footer>
 </body>
