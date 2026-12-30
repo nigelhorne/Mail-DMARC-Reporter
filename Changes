@@ -1,5 +1,10 @@
 Revision history for Mail-DMARC-Reporter
 
+0.001.1
+	[ Bug Fixes ]
+	- Bump minimum version of Object::Configure
+	  Fixes https://matrix.perl-magpie.org/results/eaf11cb0-03ff-11f2-b062-8cf108c1e369
+
 0.001.0	Tue Dec 29 09:59:08 PM EST 2026
 	- First version: import OpenDMARC history into SQLite and send RFC 7489
 	  aggregate reports through sendmail.
