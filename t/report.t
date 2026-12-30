@@ -8,6 +8,7 @@ use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 use MIME::Base64 qw(decode_base64);
 use Time::Local qw(timegm);
 use lib 'lib', 't/lib';
+use CleanEnv;
 
 use FakeSendmail qw(fake_sendmail);
 

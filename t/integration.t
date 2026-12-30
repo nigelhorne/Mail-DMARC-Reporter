@@ -26,6 +26,7 @@ use IO::Uncompress::Gunzip qw(gunzip);
 use MIME::Base64 qw(decode_base64);
 use Net::DNS;
 use lib 'lib', 't/lib';
+use CleanEnv;
 
 use FakeSendmail qw(fake_sendmail);
 

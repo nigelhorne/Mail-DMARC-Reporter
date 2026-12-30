@@ -5,7 +5,8 @@ use warnings;
 use File::Temp qw(tempdir);
 use Net::DNS;
 use Test::More;
-use lib 'lib';
+use lib 'lib', 't/lib';
+use CleanEnv;
 
 use Mail::DMARC::Reporter;
 

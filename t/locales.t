@@ -5,7 +5,8 @@ use Errno qw(ENOENT);
 use File::Temp qw(tempdir);
 use POSIX qw(setlocale LC_ALL);
 use Test::More;
-use lib 'lib';
+use lib 'lib', 't/lib';
+use CleanEnv;
 
 use Mail::DMARC::Reporter;
 

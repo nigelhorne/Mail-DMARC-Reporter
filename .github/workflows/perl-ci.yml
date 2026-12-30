@@ -41,11 +41,11 @@ jobs:
       NO_NETWORK_TESTING: 1
       NONINTERACTIVE_TESTING: 1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Perl
         id: setup-perl
-        uses: shogo82148/actions-setup-perl@v1.44.6
+        uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
         with:
           perl-version: ${{ matrix.perl }}
           # The default Windows 5.40 and 5.42 builds cannot load XS modules ("loadable
@@ -74,7 +74,7 @@ jobs:
           print $out "version=$Config{version}-$Config{archname}-$sum\n";
 
       - name: Cache CPAN modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/perl5
           key: ${{ runner.os }}-perl-${{ steps.perl-version.outputs.version }}-${{ hashFiles('cpanfile') }}

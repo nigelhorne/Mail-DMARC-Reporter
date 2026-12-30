@@ -1,6 +1,6 @@
 Revision history for Mail-DMARC-Reporter
 
-0.001 2026-12-29
+0.001.0
 	- First version: import OpenDMARC history into SQLite and send RFC 7489
 	  aggregate reports through sendmail.
 	- Add RFC 7489 XML elements version, fo, envelope_from and SPF scope.
@@ -33,6 +33,12 @@ Revision history for Mail-DMARC-Reporter
 	- Read the history file without CRLF translation, which broke imports
 	  on Windows.
 	- Run the tests on Windows.
+	- Send a domain's report to no more than max_recipients addresses (10).
+	- Ignore history lines over 65536 bytes, reading in bounded memory.
+	- Check outside addresses again before sending a failed report.
+	- Create new database and lock files readable by their owner only.
+	- Take the DNS resolver from the arguments only.
+	- Move the installation guide to Mail::DMARC::Reporter::Installation.
 	- Refuse a history file that is a device or a pipe, which could hang.
 	- Refuse a database name that is a glob or holds a NUL byte, and text
 	  arguments that are references.

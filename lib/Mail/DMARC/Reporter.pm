@@ -30,7 +30,17 @@ use Scalar::Util qw(blessed);
 use Socket qw(AF_INET AF_INET6 inet_pton);
 use Time::Local qw(timegm);
 
-our $VERSION = '0.001';
+use version; our $VERSION = version->declare('0.001.0');
+
+# A history line longer than this is ignored, so that a damaged or hostile
+# file cannot use up memory.  A DNS record, the longest thing in one, is shorter.
+my $MAX_LINE = 65536;
+
+# The most dkim or rua lines kept for one message
+my $MAX_ENTRIES = 100;
+
+# The most addresses one domain may have its report sent to (max_recipients)
+my $MAX_RECIPIENTS = 10;
 
 my %HISTORY_KEYS = map { $_ => 1 } qw(
 	action adkim align_dkim align_spf arc arc_policy aspf dkim from ipaddr job
@@ -201,7 +211,7 @@ The Unix service that runs programs at set times.
 
 =over 4
 
-=item * Perl 5.16 or later, and the modules listed under INSTALLATION.
+=item * Perl 5.16 or later.  CPAN clients install the other modules for you.
 
 =item * OpenDMARC, set up to write a history file.
 
@@ -303,399 +313,14 @@ has status C<sent>.
 
 =head1 INSTALLATION
 
-The commands below are an example for Sendmail on Amazon Linux 2 with the
-system Perl 5.16.3.  They use C<mail.example.com> as the mail server host name,
-C<example.com> as the reporting domain, C</var/spool/opendmarc/history.dat> as
-the history file and C</var/lib/dmarc-reporter/dmarc.sqlite> as the database.
-Replace these names and paths with your own.  Use the package manager, service
-manager, Sendmail configuration path and Perl installation that fit your
-system.  The module itself only needs the OpenDMARC history file, a SQLite
-database and a C<sendmail> binary; it does not depend on these example paths.
-Run the commands as a user with C<sudo> access.
+Install the module and the programs with a CPAN client, for the same Perl that
+will run them:
 
-=head2 Install OpenDMARC
+	cpanm Mail::DMARC::Reporter
 
-Use the OpenDMARC package from your distribution when it includes SPF support
-and writes a history file.  Otherwise, build OpenDMARC from source.  The
-example below builds the 1.4.1.1 release tag on Amazon Linux 2.  Install the
-build tools, then build and install OpenDMARC:
-
-	sudo yum install -y gcc make autoconf automake libtool pkgconfig \
-	    sendmail-devel sendmail-cf curl tar
-
-	cd /tmp
-	curl -fsSLO https://github.com/trusteddomainproject/OpenDMARC/archive/refs/tags/rel-opendmarc-1-4-1-1.tar.gz
-	rm -rf OpenDMARC-rel-opendmarc-1-4-1-1
-	tar xzf rel-opendmarc-1-4-1-1.tar.gz
-	cd OpenDMARC-rel-opendmarc-1-4-1-1
-
-	autoreconf -fi
-	./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
-	    --with-installdir=/usr --with-milter=/usr --with-spf --without-sql-backend
-
-	make -j"$(nproc)"
-	sudo make install
-
-	echo /usr/lib | sudo tee /etc/ld.so.conf.d/opendmarc.conf >/dev/null
-	sudo ldconfig
-	/usr/sbin/opendmarc -V
-
-The release tag is C<rel-opendmarc-1-4-1-1>.  The C<-V> output may show
-C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.  If your
-distribution already provides OpenDMARC with SPF support and a history file,
-you can use that package instead and keep its configuration and service paths.
-
-=head2 Install the Perl dependencies
-
-The module needs Perl 5.16 or later with C<DBI>, C<DBD::SQLite>, C<Net::DNS>,
-C<Object::Configure> and C<Params::Get>.
-Install them for the same Perl that will run the cron jobs.  Check that Perl
-first:
-
-	perl -MConfig -e 'print "$^X $Config{version} $Config{archname}\n"'
-
-If your operating system provides matching packages for that Perl, install
-them with your package manager.  On Amazon Linux 2 with the system Perl RPM,
-the package names are C<perl-DBI>, C<perl-DBD-SQLite> and C<perl-Net-DNS>:
-
-	rpm -qf "$(command -v perl)"
-	sudo yum install -y perl-DBI perl-DBD-SQLite perl-Net-DNS
-	perl -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
-
-On Debian or Ubuntu, the package names are usually C<libdbi-perl>,
-C<libdbd-sqlite3-perl> and C<libnet-dns-perl>.  Use the package names and
-package manager for your system.
-
-Your package manager may not have C<Object::Configure> and C<Params::Get>.
-Install those with C<cpanm>, as shown below.
-
-Use C<cpanm> when C<perl> is not the system Perl RPM, when the package manager
-has no modules for that Perl, or when it is a different Perl such as one
-installed from source or perlbrew.  A module built for another Perl version
-will not load.  Install for that Perl with:
-
-	PERL=/path/to/perl
-	$PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
-	curl -fsSL https://cpanmin.us -o /tmp/cpanm
-	sudo $PERL /tmp/cpanm DBI DBD::SQLite Net::DNS Object::Configure Params::Get
-	$PERL -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
-
-If C<$PERL> is a perlbrew Perl owned by your login user, omit C<sudo> for
-C<cpanm> and C<make install>.
-
-=head2 Configure OpenDMARC
-
-If C</etc/opendmarc.conf> already exists, back it up first.  Create the
-OpenDMARC user, directories, history file, configuration file and systemd
-service:
-
-	getent group opendmarc >/dev/null || sudo groupadd -r opendmarc
-	getent passwd opendmarc >/dev/null || sudo useradd -r -g opendmarc \
-	    -d /var/spool/opendmarc -s /sbin/nologin \
-	    -c "OpenDMARC Milter" opendmarc
-
-	sudo install -d -m 0750 -o opendmarc -g opendmarc /var/spool/opendmarc
-	sudo install -d -m 0700 -o root -g root /var/lib/dmarc-reporter
-
-	if ! sudo test -e /var/spool/opendmarc/history.dat; then
-	    sudo install -o opendmarc -g opendmarc -m 0640 \
-	        /dev/null /var/spool/opendmarc/history.dat
-	fi
-
-	sudo tee /etc/opendmarc.conf >/dev/null <<'EOF'
-	AuthservID mail.example.com
-	HistoryFile /var/spool/opendmarc/history.dat
-	RecordAllMessages false
-	RejectFailures false
-	SPFSelfValidate true
-	Socket inet:8893@localhost
-	Syslog true
-	UMask 007
-	EOF
-	sudo chown root:opendmarc /etc/opendmarc.conf
-	sudo chmod 0640 /etc/opendmarc.conf
-
-	sudo tee /etc/systemd/system/opendmarc.service >/dev/null <<'EOF'
-	[Unit]
-	Description=OpenDMARC milter
-	After=network.target nss-lookup.target syslog.target
-
-	[Service]
-	Type=simple
-	ExecStart=/usr/sbin/opendmarc -f -c /etc/opendmarc.conf
-	User=opendmarc
-	Group=opendmarc
-	Restart=on-failure
-
-	[Install]
-	WantedBy=multi-user.target
-	EOF
-
-	sudo systemctl daemon-reload
-	sudo systemctl enable --now opendmarc
-	sudo systemctl status opendmarc --no-pager
-
-C<AuthservID> must be the same value that OpenDKIM uses, or a value that
-OpenDMARC trusts.  The example uses C<mail.example.com>.  If you change
-C<HistoryFile> or C<Socket>, use the same values in the reporter commands and
-Sendmail filter below.  If your system does not use systemd, start OpenDMARC
-with its own service manager.
-
-=head2 Install OpenDKIM
-
-OpenDMARC needs a DKIM filter to supply DKIM results.  OpenDKIM verifies
-incoming signatures.  It does not need to sign outgoing mail for this module,
-but you can keep your signing configuration if you already use OpenDKIM.
-
-Install OpenDKIM with the package manager for your system.  For example, on
-Amazon Linux 2 or another system with EPEL:
-
-	sudo yum install -y opendkim
-
-On Debian or Ubuntu, use C<apt-get>:
-
-	sudo apt-get install -y opendkim
-
-If your system has no suitable package, build OpenDKIM from source.  The
-example below builds version 2.10.3 on Amazon Linux 2:
-
-	sudo yum install -y gcc make autoconf automake libtool pkgconfig openssl-devel sendmail-devel curl tar
-	sudo yum install -y libbsd-devel || sudo yum install -y \
-	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-1.1.0-1.el7.x86_64.rpm \
-	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libmd-devel-1.1.0-1.el7.x86_64.rpm \
-	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-0.12.2-1.el7.x86_64.rpm \
-	    https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/l/libbsd-devel-0.12.2-1.el7.x86_64.rpm
-
-	cd /tmp
-	curl -fsSLO https://github.com/trusteddomainproject/OpenDKIM/archive/refs/tags/rel-opendkim-2-10-3.tar.gz
-	rm -rf OpenDKIM-rel-opendkim-2-10-3
-	tar xzf rel-opendkim-2-10-3.tar.gz
-	cd OpenDKIM-rel-opendkim-2-10-3
-	autoreconf -fi
-	./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
-	    --with-milter=/usr --without-sql-backend --without-openldap \
-	    --without-lua --without-unbound --without-libevent \
-	    --without-libmemcached --without-librrd --without-odbx \
-	    --without-sasl --without-lmdb --without-libcurl \
-	    --without-libjansson --without-tre
-	make -j"$(nproc)"
-	sudo make install
-	echo /usr/lib | sudo tee /etc/ld.so.conf.d/opendkim.conf >/dev/null
-	sudo ldconfig
-	/usr/sbin/opendkim -V
-
-If your package provides a service unit or configuration file, use its paths
-and service.  The commands below create an example configuration in
-C</etc/opendkim.conf> and a systemd service.  Back up an existing
-C</etc/opendkim.conf> and merge these verification settings into it if you
-already sign outgoing mail.  Change C<AuthservID>, C<Socket>, user names and
-paths to match your server.
-
-	getent group opendkim >/dev/null || sudo groupadd -r opendkim
-	getent passwd opendkim >/dev/null || sudo useradd -r -g opendkim \
-	    -d /var/spool/opendkim -s /sbin/nologin \
-	    -c "OpenDKIM Milter" opendkim
-
-	sudo install -d -m 0750 -o opendkim -g opendkim /var/spool/opendkim
-	sudo install -d -m 0755 -o root -g opendkim /etc/opendkim
-	if [ -f /etc/opendkim.conf ]; then
-	    sudo cp -a /etc/opendkim.conf "/etc/opendkim.conf.bak.$(date +%F-%H%M%S)"
-	fi
-
-	sudo tee /etc/opendkim/TrustedHosts >/dev/null <<'EOF'
-	127.0.0.1
-	::1
-	localhost
-	mail.example.com
-	EOF
-
-	sudo tee /etc/opendkim.conf >/dev/null <<'EOF'
-	Syslog yes
-	UMask 007
-	Mode v
-	Socket inet:8891@localhost
-	UserID opendkim
-	TemporaryDirectory /var/spool/opendkim
-	Canonicalization relaxed/simple
-	AuthservID mail.example.com
-	AlwaysAddARHeader yes
-	InternalHosts /etc/opendkim/TrustedHosts
-	EOF
-	sudo chown root:opendkim /etc/opendkim.conf
-	sudo chmod 0640 /etc/opendkim.conf
-
-	sudo tee /etc/systemd/system/opendkim.service >/dev/null <<'EOF'
-	[Unit]
-	Description=OpenDKIM milter
-	After=network.target nss-lookup.target syslog.target
-
-	[Service]
-	Type=simple
-	ExecStart=/usr/sbin/opendkim -f -x /etc/opendkim.conf
-	Restart=on-failure
-
-	[Install]
-	WantedBy=multi-user.target
-	EOF
-
-	sudo cp -a /etc/opendmarc.conf "/etc/opendmarc.conf.bak.$(date +%F-%H%M%S)"
-	sudo grep -nE '^AuthservID' /etc/opendmarc.conf || true
-	sudo sed -i '/^AuthservID[[:space:]]/d' /etc/opendmarc.conf
-	echo 'AuthservID mail.example.com' | sudo tee -a /etc/opendmarc.conf >/dev/null
-	sudo grep -nE '^AuthservID' /etc/opendmarc.conf
-	sudo systemctl daemon-reload
-	sudo systemctl enable --now opendkim
-	sudo systemctl restart opendmarc
-	sudo systemctl status opendkim --no-pager
-	sudo ss -lntp | grep -E ':8891|:8893'
-
-Use C<sudo> for the C<grep> commands because C</etc/opendmarc.conf> may be
-readable only by root.  The commands delete all existing C<AuthservID> lines
-and append one line, so the final C<grep> shows a single C<AuthservID> setting.
-This avoids duplicate lines when OpenDMARC already has an C<AuthservID> value.
-
-OpenDKIM 2.11.0 rejects C<AddAllSignatureResults> as an unrecognized parameter.
-Do not add it unless your installed version documents it.  If OpenDKIM exits
-with status 78, read the error in the service log.  For example:
-
-	sudo journalctl -u opendkim -n 40 -l --no-pager
-
-Wait until OpenDKIM is active and listening on its socket before you add it to
-Sendmail.  If you use a local socket instead of C<inet:8891@localhost>, use the
-same socket in Sendmail and check for that socket instead of port 8891.  Do not
-add OpenDKIM to Sendmail while it is stopped, because Sendmail cannot connect to
-the milter.
-
-=head2 Add OpenDKIM and OpenDMARC to Sendmail
-
-Back up C<sendmail.mc>.  Add the OpenDKIM milter before OpenDMARC, and add the
-OpenDMARC milter before the first C<MAILER> line if it is not already there.
-Then rebuild C<sendmail.cf> and restart Sendmail.  Use your system's Sendmail
-configuration path if it is not C</etc/mail>.  The commands below are an example
-for Sendmail on Amazon Linux 2:
-
-	sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
-	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendkim/) { if (/^INPUT_MAIL_FILTER\(.opendmarc/m) { s/^INPUT_MAIL_FILTER\(.opendmarc/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nINPUT_MAIL_FILTER(\x60opendmarc/m } else { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nMAILER(/m } }' /etc/mail/sendmail.mc
-	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
-	grep -n -E 'INPUT_MAIL_FILTER.*(opendkim|opendmarc)' /etc/mail/sendmail.mc
-	sudo make -C /etc/mail
-	grep -iE 'opendkim|opendmarc' /etc/mail/sendmail.cf
-	sudo systemctl restart sendmail
-	sudo systemctl status sendmail --no-pager
-
-The OpenDKIM line must come before the OpenDMARC line.  OpenDKIM supplies
-DKIM results through the C<Authentication-Results> header.  Use the same
-socket in the C<INPUT_MAIL_FILTER> line as in OpenDKIM's C<Socket> setting.  If
-your system rebuilds Sendmail with a different command, use that command instead
-of C<make -C /etc/mail>.
-
-=head2 Check DKIM results
-
-OpenDKIM adds an C<Authentication-Results> header before OpenDMARC reads it.
-A signed message from an external sender should show a result such as
-C<dkim=pass> in the mail log or in the received message header.  For example:
-
-	grep -E 'Authentication-Results' /var/log/maillog | tail -20
-
-The log path depends on your system.  Some OpenDKIM packages log only the
-header insertion; the message header is also a useful place to check.
-
-C<dkim=none> means OpenDKIM ran but found no signature.  OpenDMARC normally
-stores no signature row for that message.  Only messages that arrive after
-OpenDKIM starts and have a DKIM signature produce rows in C<signatures>.
-Messages imported before OpenDKIM was configured keep their old results.
-
-After new external mail arrives, run the importer and check the DKIM results
-stored in SQLite:
-
-	sudo perl -MDBI -e '
-	my $dbh = DBI->connect("dbi:SQLite:dbname=/var/lib/dmarc-reporter/dmarc.sqlite", "", "", { RaiseError => 1, PrintError => 0 });
-	my ($m) = $dbh->selectrow_array("SELECT COUNT(*) FROM messages");
-	my ($s) = $dbh->selectrow_array("SELECT COUNT(*) FROM signatures");
-	print "messages=$m signatures=$s\n";
-	my %name = (0=>"pass", 2=>"fail", 3=>"neutral", 4=>"temperror", 5=>"permerror", 6=>"none", 7=>"fail", 8=>"policy", 9=>"permerror", 10=>"pass", 12=>"fail");
-	my $rows = $dbh->selectall_arrayref("SELECT result, COUNT(*) FROM signatures GROUP BY result");
-	for my $r (@$rows) {
-		my $code = defined($r->[0]) ? $r->[0] : "null";
-		my $label = defined($r->[0]) ? ($name{$r->[0]} // "code $r->[0]") : "none";
-		print "dkim=$label ($code): " . $r->[1] . "\n";
-	}
-	'
-
-A result of C<pass> (code 0) means DKIM verification succeeded.  If
-C<signatures> is 0, or every stored result is C<none>, OpenDMARC has not stored
-a DKIM result yet.  Check that a new signed message arrived after OpenDKIM was
-started, that OpenDKIM is active and listening on its socket, and that its
-Sendmail filter line comes before OpenDMARC.  Check the OpenDKIM and OpenDMARC
-logs and the C<Authentication-Results> header.  If the header says
-C<dkim=none>, the test message had no DKIM signature; send a fresh message from
-an external provider that signs its mail, such as Gmail.
-
-=head2 Deploy Mail-DMARC-Reporter
-
-Build the distribution archive on your workstation and copy it to the mail
-host.  Replace C<user>, C<mail.example.com>, the archive name and the version
-if they differ.
-
-	cd /path/to/Mail-DMARC-Reporter
-	perl Makefile.PL
-	make dist
-	scp Mail-DMARC-Reporter-0.001.tar.gz user@mail.example.com:/tmp/
-
-On the mail host, install it with the Perl that will run the cron jobs.  The
-example uses the system Perl 5.16.3 on Amazon Linux 2.  Set C<PERL> to the full
-path of the Perl that has the modules from the dependency step:
-
-	PERL=$(command -v perl)
-	# or, for example: PERL=/opt/perl/bin/perl
-	cd /tmp
-	tar xzf Mail-DMARC-Reporter-0.001.tar.gz
-	cd Mail-DMARC-Reporter-0.001
-
-	$PERL Makefile.PL
-	make
-	make test
-	sudo make install
-
-	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
-	$PERL -MMail::DMARC::Reporter -e 'print "$Mail::DMARC::Reporter::VERSION\n"'
-
-Create the cron jobs and test the commands.  Change C<ORG_NAME>,
-C<DMARC_EMAIL>, C<DMARC_FROM>, C<HISTORY> and C<DB> if your values differ.
-Use an address that exists and can receive mail for both addresses; this
-example uses C<dmarc@example.com>.
-
-	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
-	HISTORY=/var/spool/opendmarc/history.dat
-	DB=/var/lib/dmarc-reporter/dmarc.sqlite
-	ORG_NAME='Example Receiver'
-	DMARC_EMAIL='dmarc@example.com'
-	DMARC_FROM='dmarc-noreply@example.com'
-
-	sudo tee /etc/cron.d/dmarc-reporter >/dev/null <<EOF
-	SHELL=/bin/sh
-	PATH=/usr/local/bin:/usr/bin:/bin
-	CRON_TZ=UTC
-	*/10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history $HISTORY --db $DB
-	15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db $DB --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
-	EOF
-	sudo chmod 0644 /etc/cron.d/dmarc-reporter
-
-	sudo $PERL $BIN_DIR/dmarc-import-history \
-	    --history "$HISTORY" \
-	    --db "$DB"
-
-	sudo $PERL $BIN_DIR/dmarc-send-reports --dry-run \
-	    --db "$DB" \
-	    --org-name "$ORG_NAME" \
-	    --email "$DMARC_EMAIL" \
-	    --from "$DMARC_FROM"
-
-The cron job imports history every 10 minutes.  It sends reports at 00:15 UTC
-for the previous UTC day.  The history file can be empty until OpenDMARC
-processes mail with a DMARC record.  The database path must be writable by the
-account that runs cron.  The cron file location and layout differ on some
-systems; use the cron configuration for your system.
+It needs Perl 5.16 or later.  Setting up OpenDMARC, OpenDKIM and Sendmail to
+feed it is described, step by step, in
+L<Mail::DMARC::Reporter::Installation>.
 
 =head1 COMMON PITFALLS
 
@@ -851,6 +476,11 @@ reference, and C<db> may also be given by itself.
 
 C<resolver> is optional.  It is the object used for DNS queries, by default a
 new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
+It can only be given as an argument, not by a configuration file or the
+environment.
+
+C<max_recipients> is optional.  It is the most addresses that one domain's
+report is sent to, 10 by default.  Later addresses in its C<rua> are ignored.
 
 Settings are also read through L<Object::Configure>, from configuration files
 (one may be named with C<config_file>) and from environment variables such as
@@ -864,7 +494,9 @@ A C<Mail::DMARC::Reporter> object.
 
 =head3 SIDE EFFECTS
 
-Creates the database file and any missing tables and columns.
+Creates the database file and any missing tables and columns.  New database and
+lock files can be read by their owner only.  The permissions of files that
+already exist are not changed.
 
 =head3 EXAMPLE
 
@@ -879,6 +511,7 @@ Creates the database file and any missing tables and columns.
 		db => { type => 'string', min => 1 },
 		config_file => { type => 'string', min => 1, optional => 1 },
 		resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
+		max_recipients => { type => 'integer', min => 1, optional => 1 },
 	}
 
 =head4 Output
@@ -892,6 +525,8 @@ Creates the database file and any missing tables and columns.
 	db is required                   db is empty              Pass db
 	db must be a file name           Reference, glob or NUL   Pass a string
 	db must not contain a semicolon  DBI would split it       Rename the file
+	max_recipients must be a positive whole number
+	                                 Not a number above 0     Correct it
 
 Errors from L<DBI> are passed on, as are those from L<Object::Configure>,
 such as for a C<config_file> that does not exist.
@@ -906,31 +541,47 @@ sub new
 	local ($@, $!, $?);
 
 	my $params = Params::Get::get_params('db', @_);
+	# An object to make DNS queries with can only come from the program:
+	# a setting from outside would be no more than a string
+	my $resolver = $params->{'resolver'};
 	$params = Object::Configure::configure($class, $params);
 
 	my $db = $params->{'db'};
 	croak 'db is required' unless(defined($db) && length($db));
-	# A reference would become a file called ARRAY(0x...) or the like; only
-	# an object that says what its name is, such as a path object, will do
-	# A glob would name a file after the handle, and SQLite stops reading a
-	# name at a NUL, so either would silently make the wrong file
+	# Only a string, or an object that says what its name is, will do: a
+	# reference or glob would name a file after itself, and SQLite stops
+	# reading a name at a NUL, so each would silently make the wrong file
 	croak 'db must be a file name' if(!_is_text($db) || $db =~ /\0/);
 	# DBI splits the data source at semicolons, so another file would be opened
 	croak 'db must not contain a semicolon' if($db =~ /;/);
 
+	my $max_recipients = $params->{'max_recipients'} // $MAX_RECIPIENTS;
+	croak 'max_recipients must be a positive whole number'
+		unless($max_recipients =~ /\A[1-9][0-9]*\z/);
+
 	my $self = bless {
 		'db' => $db,
-		'resolver' => $params->{'resolver'} || Net::DNS::Resolver->new(),
+		'resolver' => $resolver || Net::DNS::Resolver->new(),
+		'max_recipients' => $max_recipients,
 	}, $class;
 
-	$self->{'_dbh'} = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-		'AutoCommit' => 1,
-		'PrintError' => 0,
-		'RaiseError' => 1,
-	});
-	$self->{'_dbh'}->do('PRAGMA foreign_keys = ON');
-	$self->{'_dbh'}->do('PRAGMA busy_timeout = 5000');
-	$self->_create_schema();
+	# The database holds details of other people's mail, so a new one is
+	# for its owner alone
+	my $mask = umask();
+	umask($mask | oct(77));
+	my $ok = eval {
+		$self->{'_dbh'} = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			'AutoCommit' => 1,
+			'PrintError' => 0,
+			'RaiseError' => 1,
+		});
+		$self->{'_dbh'}->do('PRAGMA foreign_keys = ON');
+		$self->{'_dbh'}->do('PRAGMA busy_timeout = 5000');
+		$self->_create_schema();
+		1;
+	};
+	umask($mask);
+	die $@ unless($ok);
 
 	return $self;
 }
@@ -1041,7 +692,11 @@ sub _lock_file
 
 	return undef if($self->{'db'} eq ':memory:');
 	my $path = $self->{'db'} . ".$kind.lock";
-	open(my $fh, '>>', $path) or croak "Cannot open lock file $path: $!";
+	my $mask = umask();
+	umask($mask | oct(77));
+	my $opened = open(my $fh, '>>', $path);
+	umask($mask);
+	croak "Cannot open lock file $path: $!" unless($opened);
 	flock($fh, LOCK_EX) or croak "Cannot lock $path: $!";
 
 	return $fh;
@@ -1064,7 +719,10 @@ or the null device.
 
 The number of message records imported, which may be 0.  Unknown history keys
 are ignored.  Records without a valid C<From:> domain, source address, receipt
-time or job identifier are ignored.  A record still being written is left for
+time or job identifier are ignored.  An IPv4 source address must have all four
+parts.  A number longer than 18 digits is ignored, and a record whose receipt
+time is such a number is not imported.  A line longer than 65536 bytes is
+ignored, as are C<dkim> or C<rua> lines after the first 100 of a message.  A record still being written is left for
 the next call.
 
 =head3 SIDE EFFECTS
@@ -1101,8 +759,10 @@ reached.  On any error nothing is stored.
 	Cannot seek PATH: REASON    Not a seekable file            Use a regular file
 	Cannot read PATH: REASON    Reading back failed            Check the file
 	Cannot import history       A failure with no description  Check the database
+	database is locked          Another run held the database  Run again
+	                            for more than 5 seconds
 
-Errors from L<DBI> are passed on.
+Errors from L<DBI> are passed on, including C<database is locked>.
 
 =cut
 
@@ -1155,20 +815,19 @@ sub import_history
 	my $record_start;
 	my $incomplete = 0;
 
-	# The caller may have changed the record separator
-	local $/ = "\n";
-
 	$dbh->begin_work();
 	my $ok = eval {
-		while(my $line = <$fh>) {
-			my $line_start = tell($fh) - length($line);
+		my $buffer = '';
+		my $next = $start;
+		while(my ($line, $length) = _read_line($fh, \$buffer, $path)) {
+			my $line_start = $next;
+			$next += $length;
 			unless($line =~ /\n\z/) {
 				# A writer died part-way through a record.  Leave the
 				# whole record to be read next time.
 				$incomplete = 1;
 				last;
 			}
-			my $next = tell($fh);
 			$line =~ s/\r?\n\z//;
 			next if($line =~ /\A\s/);
 			next unless(length($line));
@@ -1189,7 +848,8 @@ sub import_history
 			$record ||= {};
 			if($key eq 'dkim') {
 				my ($domain, $selector, $result) = split(/\s+/, $rest // '');
-				if(defined($domain) && length($domain)) {
+				if(defined($domain) && length($domain)
+					&& @{$record->{'dkim'} // []} < $MAX_ENTRIES) {
 					push @{$record->{'dkim'}}, {
 						'domain' => $domain,
 						'selector' => $selector,
@@ -1198,7 +858,8 @@ sub import_history
 				}
 			} elsif($key eq 'rua') {
 				push @{$record->{'rua'}}, $rest
-					if(defined($rest) && length($rest) && $rest ne '-');
+					if(defined($rest) && length($rest) && $rest ne '-'
+						&& @{$record->{'rua'} // []} < $MAX_ENTRIES);
 			} elsif($key eq 'arc_policy') {
 				$record->{'arc_policy'} = $rest // '';
 			} elsif($HISTORY_KEYS{$key}) {
@@ -1240,6 +901,42 @@ sub import_history
 
 	close($fh);
 	return $count;
+}
+
+# Purpose:  read the next line, however long, using a bounded amount of memory.
+# Entry:    the handle, a buffer kept between calls and the path for messages.
+# Exit:     (line, bytes it used).  A line without its newline is the unfinished
+#           end of the file.  A line over $MAX_LINE is returned empty.  Returns
+#           an empty list at the end of the file.
+# Effects:  reads from the handle.  Croaks if it cannot be read.
+sub _read_line
+{
+	my ($fh, $buffer, $path) = @_;
+
+	my $dropped = 0;
+	while(1) {
+		my $end = index($$buffer, "\n");
+		if($end >= 0) {
+			my $line = substr($$buffer, 0, $end + 1, '');
+			my $length = $dropped + length($line);
+			return ($length > $MAX_LINE ? "\n" : $line, $length);
+		}
+		# Too long already: count it, but do not keep it
+		if(length($$buffer) > $MAX_LINE) {
+			$dropped += length($$buffer);
+			$$buffer = '';
+		}
+		my $got = read($fh, $$buffer, $MAX_LINE, length($$buffer));
+		croak "Cannot read $path: $!" unless(defined($got));
+		last unless($got);
+	}
+
+	my $length = $dropped + length($$buffer);
+	return unless($length);
+
+	my $line = $dropped ? '' : $$buffer;
+	$$buffer = '';
+	return ($line, $length);
 }
 
 sub _insert_record
@@ -1416,6 +1113,7 @@ has C<message_count>.  A retried report has C<retried> set to 1.
 Each item has C<domain> and C<error>, and C<report_id> if a report was built.
 A domain whose external address could not be checked has none; run its date
 again once DNS works.
+A retry that could not be checked has a C<report_id>, and stays waiting.
 
 =item C<skipped>
 
@@ -1435,7 +1133,9 @@ C<filename>, C<message_count> and the XML text in C<xml>.
 Unless C<dry_run> is set: takes an exclusive lock on C<db.send.lock> (not for
 C<:memory:>), runs C<sendmail> once for each recipient, and records reports and
 their status.  A retry is sent only to recipients not already reached.  Makes
-DNS queries for external reporting addresses, also in a dry run.
+DNS queries for external reporting addresses, also in a dry run.  Before a
+retry, outside addresses not yet reached are checked again.  Those that no
+longer agree are dropped; if none is left, the report becomes C<skipped>.
 
 =head3 EXAMPLE
 
@@ -1496,8 +1196,14 @@ These are returned as the C<error> of a C<failed> item:
 	sendmail failed with status N           sendmail refused it   Check mail logs
 	DNS lookup of NAME failed: REASON; run again with date D
 	                                        Temporary DNS error   Run that date again
+	DNS lookup of NAME failed: REASON
+	                                        The same, on a retry  Run again later
+	database is locked                      Another run held it   Run again
+	                                        for over 5 seconds
 
-Errors from L<DBI> are passed on.
+In the DNS messages, REASON is C<no reason given> when the resolver gives none.
+
+Errors from L<DBI> are passed on, including C<database is locked>.
 
 =head3 PSEUDOCODE
 
@@ -1546,6 +1252,23 @@ sub send_reports
 
 	if(!$dry_run) {
 		foreach my $report ($self->pending_reports()) {
+			# An outside address may have withdrawn since the report was built
+			my ($wanted, $dns_error) = $self->_recheck_recipients($report);
+			if(defined($dns_error)) {
+				push @{$result{'failed'}}, {
+					'domain' => $report->{'domain'},
+					'report_id' => $report->{'report_id'},
+					'error' => $dns_error,
+				};
+				next;
+			}
+			if(!$wanted) {
+				push @{$result{'skipped'}}, {
+					'domain' => $report->{'domain'},
+					'reason' => 'external rua address not authorized',
+				};
+				next;
+			}
 			my ($ok, $error) = $self->_deliver_report($report, $sendmail);
 			if($ok) {
 				push @{$result{'sent'}}, {
@@ -1573,6 +1296,9 @@ sub send_reports
 		} @messages)[-1];
 
 		my @wanted = _rua_recipients($latest->{'rua'});
+		# A domain must not be able to make this server send unlimited mail,
+		# or ask unlimited DNS questions
+		splice(@wanted, $self->{'max_recipients'}) if(@wanted > $self->{'max_recipients'});
 		my ($authorized, $dns_error) = $self->_authorized_recipients($domain, \@wanted);
 		# Record nothing, so that the messages can still be reported
 		if(defined($dns_error)) {
@@ -1583,6 +1309,8 @@ sub send_reports
 			next;
 		}
 		my @targets = @$authorized;
+		# A receiver's override can turn one address into several
+		splice(@targets, $self->{'max_recipients'}) if(@targets > $self->{'max_recipients'});
 		my $message_ids = [ map { $_->{'id'} } @messages ];
 
 		if(!@targets) {
@@ -2096,6 +1824,54 @@ sub _rua_recipients
 # Exit:     (arrayref of targets allowed, undef), or (undef, error text) when
 #           DNS could not give an answer.
 # Effects:  queries DNS for targets outside the policy domain.
+# Purpose:  say whether an address domain needs no permission.
+# Entry:    the address domain and the policy domain, in lower case.
+# Exit:     true for the policy domain and its subdomains.
+# Effects:  none.
+sub _same_organization
+{
+	my ($host, $domain) = @_;
+
+	return $host eq $domain || $host =~ /\.\Q$domain\E\z/;
+}
+
+# Purpose:  drop the unreached outside addresses of a waiting report that no
+#           longer agree to receive it.
+# Entry:    a row from pending_reports().
+# Exit:     (true) to deliver it, (false) if no address is left and it is now
+#           skipped, or (undef, error text) on a temporary DNS failure.
+# Effects:  DNS queries.  May update the report row and $report.
+sub _recheck_recipients
+{
+	my ($self, $report) = @_;
+
+	my @all = split(/,\s*/, $report->{'recipients'} // '');
+	my %sent = map { $_ => 1 } split(/,\s*/, $report->{'sent_recipients'} // '');
+	my @keep;
+	foreach my $address (@all) {
+		# A damaged address is left for _deliver_report to report
+		if(!$sent{$address} && _valid_address($address)) {
+			my $host = _address_domain($address);
+			if(!_same_organization($host, $report->{'domain'})) {
+				my ($records, $error) = $self->_report_records($report->{'domain'}, $host);
+				return (undef, $error) if(defined($error));
+				next unless(@$records);
+			}
+		}
+		push @keep, $address;
+	}
+	return 1 if(@keep == @all);
+
+	$report->{'recipients'} = join(', ', @keep);
+	$self->{'_dbh'}->do('UPDATE reports SET recipients = ? WHERE id = ?',
+		undef, $report->{'recipients'}, $report->{'id'});
+	return 1 if(@keep);
+
+	$self->{'_dbh'}->do("UPDATE reports SET status = 'skipped', error = ? WHERE id = ?",
+		undef, 'external rua address not authorized', $report->{'id'});
+	return 0;
+}
+
 sub _authorized_recipients
 {
 	my ($self, $domain, $targets) = @_;
@@ -2108,7 +1884,7 @@ sub _authorized_recipients
 
 		# There is no public suffix list here, so only the policy domain
 		# and its subdomains are known to belong to the same organization
-		if($host ne $domain && $host !~ /\.\Q$domain\E\z/) {
+		if(!_same_organization($host, $domain)) {
 			my ($records, $error) = $self->_report_records($domain, $host);
 			return (undef, $error) if(defined($error));
 			@use = _apply_override($target, $host, $records);
@@ -2522,8 +2298,7 @@ A missing or out-of-range C<pct> is reported as C<100>.
 
 There is no public suffix list, so an address at a parent or sibling of the
 policy domain is treated as external.  A report to it is sent only if it
-publishes the RFC 7489 section 7.1 record.  Addresses are checked when a report
-is built, not when a failed report is retried.
+publishes the RFC 7489 section 7.1 record.
 
 =item *
 
@@ -2580,9 +2355,9 @@ include a Sendmail milter.  You must call it from another filter or milter.
 
 This module does only the reporting side.  It reads the history file from the
 OpenDMARC milter and sends aggregate reports through the local Sendmail.  It
-needs Perl 5.16 or later and a few CPAN modules (see INSTALLATION).  It does not check DMARC or DKIM,
+needs Perl 5.16 or later and a few CPAN modules.  It does not check DMARC or DKIM,
 parse received reports or use a database server.  OpenDMARC needs a DKIM
-filter such as OpenDKIM; the INSTALLATION section shows how to install and
+filter such as OpenDKIM; L<Mail::DMARC::Reporter::Installation> shows how to install and
 configure both filters.  It stores data in a local SQLite file.
 
 Use C<Mail::DMARC> if you want validation and reporting in one package, or if
@@ -2597,9 +2372,9 @@ mail and you only need aggregate reports.
 
 =item * L<Test Dashboard|https://nigelhorne.github.io/Mail-DMARC-Reporter/coverage/>
 
-=item * L<Mail-Send-DKIM>
+=item * L<Mail::Send::DKIM>
 
-=item * L<Log-Dispatch-Email-DKIM>
+=item * L<Log::Dispatch::Email::DKIM>
 
 =back
 

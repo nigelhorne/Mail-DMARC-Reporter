@@ -26,6 +26,7 @@ use MIME::Base64 qw(decode_base64);
 use Net::DNS;
 use Time::Local qw(timegm);
 use lib 'lib', 't/lib';
+use CleanEnv;
 
 use FakeSendmail qw(fake_sendmail);
 
@@ -78,6 +79,7 @@ my %ledger = map { $_ => 1 } (
 	'Usage',
 	'db is required',
 	'db must be a file name',
+	'max_recipients must be a positive whole number',
 	'must be a string',
 	'not a regular file',
 	'db must not contain a semicolon',
@@ -268,6 +270,8 @@ subtest 'new' => sub {
 	croaks(sub { $CLASS->new('db' => '') }, 'db is required', 'db is required');
 	croaks(sub { $CLASS->new('db' => [1]) }, 'db must be a file name', 'db must be a file name');
 	croaks(sub { $CLASS->new('db' => "a\0b") }, 'db must be a file name', 'db must be a file name');
+	croaks(sub { $CLASS->new('db' => ':memory:', 'max_recipients' => 0) },
+		'max_recipients must be a positive whole number', 'max_recipients must be a positive whole number');
 	croaks(sub { $CLASS->new('db' => 'a;b') }, 'db must not contain a semicolon', 'db must not contain a semicolon');
 
 	my $connect = mock_scoped('DBI::connect' => sub { die "disk on fire\n" });

@@ -21,6 +21,7 @@ requires 'Pod::Usage';
 requires 'Scalar::Util';
 requires 'Socket';
 requires 'Time::Local';
+requires 'version';
 
 on 'configure' => sub {
 	requires 'ExtUtils::MakeMaker', '6.64';
@@ -33,11 +34,11 @@ on 'test' => sub {
 	requires 'POSIX';
 	requires 'Readonly';
 	requires 'Test::Memory::Cycle';
-	requires 'Test::Mockingbird';
+	requires 'Test::Mockingbird', '0.14';
 	requires 'Test::More';
 	requires 'Test::Most';
-	requires 'Test::Permissions';
-	requires 'Test::Returns';
+	requires 'Test::Permissions', '0.001.0';
+	requires 'Test::Returns', '0.03';
 	requires 'Test::Without::Module';
 };
 

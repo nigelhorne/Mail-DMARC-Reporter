@@ -27,6 +27,7 @@ use File::Temp qw(tempdir);
 use Net::DNS;
 use Scalar::Util qw(weaken);
 use lib 'lib', 't/lib';
+use CleanEnv;
 
 use FakeSendmail qw(fake_sendmail);
 

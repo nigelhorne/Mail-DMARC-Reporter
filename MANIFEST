@@ -1,10 +1,9 @@
-.pod2github-header.md
-.pod2github.yml
 bin/dmarc-import-history
 bin/dmarc-send-reports
 Changes
 cpanfile
 lib/Mail/DMARC/Reporter.pm
+lib/Mail/DMARC/Reporter/Installation.pod
 LICENSE
 Makefile.PL
 MANIFEST
@@ -16,6 +15,7 @@ t/external.t
 t/function.t
 t/import.t
 t/integration.t
+t/lib/CleanEnv.pm
 t/lib/FakeSendmail.pm
 t/locales.t
 t/report.t

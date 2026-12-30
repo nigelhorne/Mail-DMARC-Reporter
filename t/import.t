@@ -4,7 +4,8 @@ use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
 use DBI;
-use lib 'lib';
+use lib 'lib', 't/lib';
+use CleanEnv;
 
 use Mail::DMARC::Reporter;
 

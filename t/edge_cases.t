@@ -24,6 +24,12 @@ use Test::Mockingbird::TimeTravel qw(now freeze_time advance_time with_frozen_ti
 # close of a pipe to sendmail report a full disk.
 our $fail_pipe_close;
 BEGIN {
+	# Compile the resolver first: on old Perls the override of close breaks
+	# the bareword handle it reads its configuration with
+	require Net::DNS;
+	Net::DNS::Resolver->new();
+}
+BEGIN {
 	mock_core('time' => sub { return now() });
 	mock_core('close' => sub {
 		my $close = shift;
@@ -50,6 +56,7 @@ use MIME::Base64 qw(decode_base64);
 use Net::DNS;
 use POSIX ();
 use lib 'lib', 't/lib';
+use CleanEnv;
 
 use FakeSendmail qw(fake_sendmail);
 use Mail::DMARC::Reporter;
@@ -61,7 +68,7 @@ Readonly::Hash my %config => (
 	'noon' => 1798416000 + 43200,
 	'org' => 'Example Receiver',
 	'email' => 'dmarc@receiver.example',
-	'long' => 100_000,
+	'long' => 30_000,
 	'huge' => 100 * 1024 * 1024,
 	'many' => 1_000_000,
 	'time_limit' => 10,
@@ -187,8 +194,9 @@ subtest 'database names' => sub {
 	throws_ok { $CLASS->new('db' => write_file('not a database ' x 100)) } qr/not a database/, 'a junk file';
 	lives_ok { $CLASS->new('db' => write_file('')) } 'an empty file becomes a database';
 
-	my @names = ('a b', q{q'uote"}, '$(touch pwned)', '`id`', 'a=b', '-rf');
-	push @names, "new\nline", '|pipe', '>redirect' unless($WINDOWS);
+	my @names = ('a b', q{q'uote}, '$(touch pwned)', '`id`', 'a=b', '-rf');
+	# Windows does not allow these in a file name
+	push @names, q{q"uote}, "new\nline", '|pipe', '>redirect' unless($WINDOWS);
 	foreach my $name (@names) {
 		my $path = "$dir/$name";
 		my $object = $CLASS->new('db' => $path);
@@ -524,6 +532,80 @@ subtest 'out of file descriptors' => sub {
 	like($_, qr/\ACannot open \Q$history: $emfile\E at /, 'clearly') foreach(@errors);
 	is($leaked, 0, 'no handle was left open');
 	is($count, 1, 'it works again once handles are free');
+};
+
+# Hostile: more addresses, lines and entries than any honest domain needs
+subtest 'limits' => sub {
+	my $rua = join(',', map { "mailto:r$_\@example.org" } 1 .. 50);
+	my $recipients = sub { return scalar(split(/, /, preview(@_)->[0]{'recipients'})) };
+	is($recipients->(loaded(record('rua' => $rua))), 10, 'ten addresses by default');
+	my $reporter = $CLASS->new('db' => new_path('.db'), 'max_recipients' => 2);
+	$reporter->import_history(write_file(record('rua' => $rua)));
+	is($recipients->($reporter), 2, 'or as many as asked');
+	foreach my $bad (0, -1, 1.5, 'many', '', []) {
+		throws_ok { $CLASS->new('db' => ':memory:', 'max_recipients' => $bad) }
+			qr/\Amax_recipients must be a positive whole number at /, 'bad limit';
+	}
+
+	my $long = 'x' x 70_000;
+	$reporter = loaded(record('rua' => "mailto:$long\@example.org"), record('from' => 'b.example'));
+	is(count_of($reporter, 'messages'), 2, 'an over-long line does not lose the message');
+	is(count_of($reporter, "messages WHERE rua <> ''"), 1, 'but is ignored');
+	$reporter = loaded(record('dkim' => "d.example s 0\n" . join("\n", ('dkim d.example s 0') x 500)));
+	is(count_of($reporter, 'signatures'), 100, 'signatures are limited');
+
+	# An over-long line that is still being written waits, like any other
+	my $path = write_file(record() . "job late\nrua $long");
+	$reporter = reporter();
+	is($reporter->import_history($path), 1, 'the finished record');
+	open(my $fh, '>>:raw', $path) or die "Cannot write $path: $!";
+	print {$fh} "\n", record();
+	close($fh);
+	is($reporter->import_history($path), 1, 'then the next, from the right place');
+};
+
+# Hostile: an outside address that changes its mind, or DNS that fails, while
+# a report is waiting to be sent again
+subtest 'retries ask permission again' => sub {
+	my $answer = 'yes';
+	my $dns = mock_scoped('Net::DNS::Resolver::send' => sub {
+		my (undef, $name, $type) = @_;
+		my $packet = Net::DNS::Packet->new($name, $type);
+		$packet->header->rcode($answer eq 'broken' ? 'SERVFAIL' : 'NOERROR');
+		$packet->push('answer', Net::DNS::RR->new(qq{$name 60 IN TXT "v=DMARC1"})) if($answer eq 'yes');
+		return $packet;
+	});
+	my $reporter = loaded(record('rua' => 'mailto:x@third.example'));
+	send_day($reporter, 'sendmail' => "$dir/none");
+
+	$answer = 'broken';
+	like(send_day($reporter, 'sendmail' => $good_sendmail)->{'failed'}[0]{'error'},
+		qr/\ADNS lookup of \S+ failed: SERVFAIL\z/, 'DNS cannot say');
+	is(scalar($reporter->pending_reports()), 1, 'so the report waits');
+
+	$answer = 'no';
+	my $result = send_day($reporter, 'sendmail' => $good_sendmail);
+	is($result->{'skipped'}[0]{'reason'}, 'external rua address not authorized', 'permission withdrawn');
+	is_deeply($result->{'sent'}, [], 'nothing is sent');
+	is(scalar($reporter->pending_reports()), 0, 'and it is not tried again');
+};
+
+# Hostile: other users of the machine, and settings planted in the environment
+subtest 'files and settings' => sub {
+	{
+		local $ENV{'Mail__DMARC__Reporter__resolver'} = 'text';
+		isa_ok(reporter()->{'resolver'}, 'Net::DNS::Resolver', 'the resolver');
+	}
+	SKIP: {
+		skip('no file permissions here', 3) if($WINDOWS);
+		my $mask = umask(0);
+		my $reporter = loaded();
+		is(umask(), 0, 'the umask of the caller is restored');
+		umask($mask);
+		foreach my $file ($reporter->{'db'}, "$reporter->{'db'}.import.lock") {
+			is((stat($file))[2] & oct(77), 0, 'only the owner may use it');
+		}
+	}
 };
 
 # Very large payloads

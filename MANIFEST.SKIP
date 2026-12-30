@@ -84,3 +84,10 @@ CLAUDE.md
 # Super-linter tuning files - not for distribution
 ^\.prettierignore$
 ^\.textlintrc$
+
+# Developer files
+^\.pod2github
+^t/all-fuzz\.t$
+^coverage_history/
+^local/
+^schemas/
