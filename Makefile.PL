@@ -51,8 +51,7 @@ WriteMakefile(
 		'Scalar::Util' => 0,
 		'Time::Local' => 0,
 		'version' => 0,
-	},
-	TEST_REQUIRES => {
+	}, TEST_REQUIRES => {
 		'Errno' => 0,
 		'File::Temp' => 0,
 		'IO::Uncompress::Gunzip' => 0,
@@ -62,6 +61,7 @@ WriteMakefile(
 		'Test::Mockingbird' => '0.14',
 		'Test::More' => 0,
 		'Test::Most' => 0,
+		'Test::Needs' => 0,
 		'Test::Returns' => '0.03',
 		'Test::Permissions' => '0.001.0',
 		'Test::Without::Module' => 0,

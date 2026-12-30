@@ -37,6 +37,7 @@ on 'test' => sub {
 	requires 'Test::Mockingbird', '0.14';
 	requires 'Test::More';
 	requires 'Test::Most';
+	requires 'Test::Needs';
 	requires 'Test::Permissions', '0.001.0';
 	requires 'Test::Returns', '0.03';
 	requires 'Test::Without::Module';
