@@ -537,7 +537,7 @@ subtest '_build_xml' => sub {
 
 # Strategy: identical messages merge, and nothing else does
 subtest '_group_messages' => sub {
-	my @signatures = ({ 'domain' => 'b', 'selector' => undef, 'result' => 0 }, { 'domain' => 'a', 'selector' => 's', 'result' => 7 });
+	my @signatures = ({ 'domain' => 'a', 'selector' => 's', 'result' => 7 }, { 'domain' => 'b', 'selector' => undef, 'result' => 0 });
 	my @mocks = (
 		mock_scoped("${CLASS}::_signatures_for" => sub { return @signatures }),
 		mock_scoped("${CLASS}::_normalize_ip" => sub { return $_[0] }),
@@ -547,7 +547,7 @@ subtest '_group_messages' => sub {
 	my @groups = $object->_group_messages([ {%base}, {%base}, { %base, 'ip' => 'a' } ]);
 	dump_state('groups', \@groups);
 	is_deeply([ map { "$_->{'source_ip'}$_->{'count'}" } @groups ], [ 'a1', 'b2' ], 'grouped and sorted');
-	is_deeply([ map { $_->{'domain'} } @{$groups[0]{'signatures'}} ], [ 'a', 'b' ], 'signatures are sorted');
+	is_deeply([ map { $_->{'domain'} } @{$groups[0]{'signatures'}} ], [ 'a', 'b' ], 'signatures keep the order of _signatures_for');
 	memory_cycle_ok(\@groups, 'no cycle');
 	is_deeply([ $object->_group_messages([]) ], [], 'no messages, no groups');
 
@@ -816,7 +816,7 @@ subtest 'code mapping helpers' => sub {
 	foreach my $value (@junk) {
 		my $shown = $value // 'undef';
 		like(Mail::DMARC::Reporter::_policy_name($value, 'reject'), qr/\A(?:reject|none|quarantine)\z/, "policy $shown");
-		like(Mail::DMARC::Reporter::_sp_policy_name($value, 'reject'), qr/\A(?:reject|none|quarantine)\z/, "sp $shown");
+		like(Mail::DMARC::Reporter::_policy_name($value, 'reject'), qr/\A(?:reject|none|quarantine)\z/, "sp $shown");
 		is(Mail::DMARC::Reporter::_alignment_name($value), 'r', "alignment $shown");
 	}
 	foreach my $value (undef, $config{'huge'}) {
@@ -830,7 +830,7 @@ subtest 'code mapping helpers' => sub {
 	is_deeply([ map { Mail::DMARC::Reporter::_disposition($_) } 0, 1, 2, 4 ], [qw(reject reject none quarantine)], 'dispositions');
 	is_deeply([ map { Mail::DMARC::Reporter::_policy_name($_) } 110, 113, 114, 'REJECT', undef ],
 		[qw(none quarantine reject reject none)], 'policies');
-	is(Mail::DMARC::Reporter::_sp_policy_name(0, 'reject'), 'reject', 'sp 0 is unset');
+	is(Mail::DMARC::Reporter::_policy_name(0, 'reject'), 'reject', 'sp 0 is unset');
 	is(Mail::DMARC::Reporter::_alignment_name(115), 's', 'strict');
 	is(Mail::DMARC::Reporter::_spf_result(2), 'softfail', 'SPF 2');
 	is(Mail::DMARC::Reporter::_dkim_result(8), 'policy', 'DKIM 8');

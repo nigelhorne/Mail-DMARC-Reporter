@@ -32,15 +32,31 @@ use Time::Local qw(timegm);
 
 use version; our $VERSION = version->declare('0.001.0');
 
-# A history line longer than this is ignored, so that a damaged or hostile
-# file cannot use up memory.  A DNS record, the longest thing in one, is shorter.
-my $MAX_LINE = 65536;
+# Every fixed number and repeated string
+my %config = (
+	# A history line longer than this is ignored, so that a damaged or
+	# hostile file cannot use up memory.  A DNS record, the longest thing in
+	# one, is shorter.
+	'max_line' => 65536,
+	# The most dkim or rua lines kept for one message
+	'max_entries' => 100,
+	# The most addresses one domain may have its report sent to
+	'max_recipients' => 10,
+	# The longest name DNS allows
+	'max_name' => 253,
+	# How much of the end of the imported history is hashed
+	'tail' => 256,
+	'busy_timeout_ms' => 5000,
+	'seconds_per_day' => 86400,
+	'sendmail' => '/usr/sbin/sendmail',
+	'unauthorized' => 'external rua address not authorized',
+);
 
-# The most dkim or rua lines kept for one message
-my $MAX_ENTRIES = 100;
-
-# The most addresses one domain may have its report sent to (max_recipients)
-my $MAX_RECIPIENTS = 10;
+my %POLICY_NAMES = (
+	'n' => 'none',
+	'q' => 'quarantine',
+	'r' => 'reject',
+);
 
 my %HISTORY_KEYS = map { $_ => 1 } qw(
 	action adkim align_dkim align_spf arc arc_policy aspf dkim from ipaddr job
@@ -547,7 +563,8 @@ sub new
 	$params = Object::Configure::configure($class, $params);
 
 	my $db = $params->{'db'};
-	croak 'db is required' unless(defined($db) && length($db));
+	# length(undef) is false, so one test covers both a missing and an empty db
+	croak 'db is required' unless(length($db // ''));
 	# Only a string, or an object that says what its name is, will do: a
 	# reference or glob would name a file after itself, and SQLite stops
 	# reading a name at a NUL, so each would silently make the wrong file
@@ -555,7 +572,7 @@ sub new
 	# DBI splits the data source at semicolons, so another file would be opened
 	croak 'db must not contain a semicolon' if($db =~ /;/);
 
-	my $max_recipients = $params->{'max_recipients'} // $MAX_RECIPIENTS;
+	my $max_recipients = $params->{'max_recipients'} // $config{'max_recipients'};
 	croak 'max_recipients must be a positive whole number'
 		unless($max_recipients =~ /\A[1-9][0-9]*\z/);
 
@@ -576,7 +593,7 @@ sub new
 			'RaiseError' => 1,
 		});
 		$self->{'_dbh'}->do('PRAGMA foreign_keys = ON');
-		$self->{'_dbh'}->do('PRAGMA busy_timeout = 5000');
+		$self->{'_dbh'}->do("PRAGMA busy_timeout = $config{'busy_timeout_ms'}");
 		$self->_create_schema();
 		1;
 	};
@@ -767,13 +784,18 @@ Errors from L<DBI> are passed on, including C<database is locked>.
 
 =cut
 
+# Major premises: a saved position is used only for the same file, within its
+#   length, with the same bytes before it (or none were saved).  Only whole
+#   records are imported, and the position never passes an unfinished one.
+# Minor premises: a path; the saved state, if any; the lines from the position.
+# Impossible: a record that starts before the position being read from.
 sub import_history
 {
 	my ($self, $path) = @_;
 	# Success must not disturb the caller's error variables
 	local ($@, $!, $?);
 
-	croak 'history path is required' unless(defined($path) && length($path));
+	croak 'history path is required' unless(length($path // ''));
 
 	# The null device holds nothing, and Windows cannot seek on it
 	return 0 if($path eq File::Spec->devnull());
@@ -800,15 +822,12 @@ sub import_history
 		undef, $path,
 	);
 
-	my $start = 0;
-	if($state && $state->{'inode'} == $ino && $state->{'offset'} >= 0 && $state->{'offset'} <= $size) {
-		if(!defined($state->{'tail_hash'})) {
-			$start = $state->{'offset'};
-		} else {
-			my $tail_hash = _history_tail_hash($fh, $state->{'offset'});
-			$start = $state->{'offset'} if(defined($tail_hash) && $tail_hash eq $state->{'tail_hash'});
-		}
-	}
+	# The hash is only computed once the cheaper premises hold
+	my $same = $state && $state->{'inode'} == $ino
+		&& $state->{'offset'} >= 0 && $state->{'offset'} <= $size
+		&& (!defined($state->{'tail_hash'})
+			|| (_history_tail_hash($fh, $state->{'offset'}) // '') eq $state->{'tail_hash'});
+	my $start = $same ? $state->{'offset'} : 0;
 	seek($fh, $start, SEEK_SET) or croak "Cannot seek $path: $!";
 
 	my $dbh = $self->{'_dbh'};
@@ -832,11 +851,10 @@ sub import_history
 				last;
 			}
 			$line =~ s/\r?\n\z//;
-			next if($line =~ /\A\s/);
-			next unless(length($line));
-
-			my ($key, $rest) = $line =~ /\A(\S+)(?:\s+(.*))?\z/;
-			next unless(defined($key));
+			# A key starts in the first column, so one match also rejects
+			# empty and indented lines
+			next unless($line =~ /\A(\S+)(?:\s+(.*))?\z/);
+			my ($key, $rest) = ($1, $2);
 
 			if($key eq 'job') {
 				if($record && defined($record->{'job'})) {
@@ -851,8 +869,10 @@ sub import_history
 			$record ||= {};
 			if($key eq 'dkim') {
 				my ($domain, $selector, $result) = split(/\s+/, $rest // '');
-				if(defined($domain) && length($domain)
-					&& @{$record->{'dkim'} // []} < $MAX_ENTRIES) {
+				# rest does not start with a space, so a first word
+				# that exists is not empty
+				if(defined($domain)
+					&& @{$record->{'dkim'} // []} < $config{'max_entries'}) {
 					push @{$record->{'dkim'}}, {
 						'domain' => $domain,
 						'selector' => $selector,
@@ -861,8 +881,8 @@ sub import_history
 				}
 			} elsif($key eq 'rua') {
 				push @{$record->{'rua'}}, $rest
-					if(defined($rest) && length($rest) && $rest ne '-'
-						&& @{$record->{'rua'} // []} < $MAX_ENTRIES);
+					if(length($rest // '') && $rest ne '-'
+						&& @{$record->{'rua'} // []} < $config{'max_entries'});
 			} elsif($key eq 'arc_policy') {
 				$record->{'arc_policy'} = $rest // '';
 			} elsif($HISTORY_KEYS{$key}) {
@@ -879,7 +899,9 @@ sub import_history
 
 		if($incomplete) {
 			# Do not import a record whose last line has not arrived.
-			$last_complete = $record_start if(defined($record_start) && $record_start >= $start);
+			# Every line read starts at or after $start, so a record
+			# start that exists needs no comparison with it
+			$last_complete = $record_start // $last_complete;
 		} elsif($record && defined($record->{'job'})) {
 			$count++ if($self->_insert_record($record));
 		}
@@ -909,7 +931,7 @@ sub import_history
 # Purpose:  read the next line, however long, using a bounded amount of memory.
 # Entry:    the handle, a buffer kept between calls and the path for messages.
 # Exit:     (line, bytes it used).  A line without its newline is the unfinished
-#           end of the file.  A line over $MAX_LINE is returned empty.  Returns
+#           end of the file.  A line over $config{'max_line'} is returned empty.  Returns
 #           an empty list at the end of the file.
 # Effects:  reads from the handle.  Croaks if it cannot be read.
 sub _read_line
@@ -922,14 +944,14 @@ sub _read_line
 		if($end >= 0) {
 			my $line = substr($$buffer, 0, $end + 1, '');
 			my $length = $dropped + length($line);
-			return ($length > $MAX_LINE ? "\n" : $line, $length);
+			return ($length > $config{'max_line'} ? "\n" : $line, $length);
 		}
 		# Too long already: count it, but do not keep it
-		if(length($$buffer) > $MAX_LINE) {
+		if(length($$buffer) > $config{'max_line'}) {
 			$dropped += length($$buffer);
 			$$buffer = '';
 		}
-		my $got = read($fh, $$buffer, $MAX_LINE, length($$buffer));
+		my $got = read($fh, $$buffer, $config{'max_line'}, length($$buffer));
 		croak "Cannot read $path: $!" unless(defined($got));
 		last unless($got);
 	}
@@ -947,16 +969,13 @@ sub _insert_record
 	my ($self, $record) = @_;
 
 	my $job = _clean_text($record->{'job'});
-	return 0 unless(defined($job) && length($job));
-
 	my $domain = _clean_domain($record->{'from'});
-	return 0 unless(defined($domain));
-
 	my $ip = _clean_text($record->{'ipaddr'});
-	return 0 unless(defined($ip) && _valid_ip($ip));
-
 	my $received = _int_value($record->{'received'});
-	return 0 unless(defined($received));
+
+	# A message is stored only with all four; _valid_ip rejects undef itself
+	return 0 unless(length($job // '') && defined($domain)
+		&& _valid_ip($ip) && defined($received));
 
 	my $reporter = _clean_text($record->{'reporter'}) // '';
 	my $envelope_from = _clean_domain($record->{'mfrom'});
@@ -1222,19 +1241,25 @@ Errors from L<DBI> are passed on, including C<database is locked>.
 
 =cut
 
+# Major premises: a message is in at most one report.  A dry run changes and
+#   sends nothing.  A report that cannot be decided records nothing.
+# Minor premises: checked arguments; the waiting reports; the unreported
+#   messages of one day.
+# Each domain ends in exactly one state: failed (DNS), skipped, previewed,
+#   sent or failed (delivery).
 sub send_reports
 {
 	my ($self, %args) = @_;
 	# Success must not disturb the caller's error variables
 	local ($@, $!, $?);
 
-	my $date = defined($args{'date'}) ? $args{'date'} : _yesterday_utc();
+	my $date = $args{'date'} // _yesterday_utc();
 	my ($begin, $end) = _day_bounds($date);
 
 	my $org_name = $args{'org_name'};
 	my $email = $args{'email'};
-	my $from = defined($args{'from'}) ? $args{'from'} : $email;
-	my $sendmail = defined($args{'sendmail'}) ? $args{'sendmail'} : '/usr/sbin/sendmail';
+	my $from = $args{'from'} // $email;
+	my $sendmail = $args{'sendmail'} // $config{'sendmail'};
 	my $dry_run = $args{'dry_run'} ? 1 : 0;
 
 	_check_header_text('org_name', $org_name);
@@ -1251,47 +1276,16 @@ sub send_reports
 		'previews' => [],
 	);
 
-	my $lock = $dry_run ? undef : $self->_lock_file('send');
-
+	my $lock;
 	if(!$dry_run) {
-		foreach my $report ($self->pending_reports()) {
-			# An outside address may have withdrawn since the report was built
-			my ($wanted, $dns_error) = $self->_recheck_recipients($report);
-			if(defined($dns_error)) {
-				push @{$result{'failed'}}, {
-					'domain' => $report->{'domain'},
-					'report_id' => $report->{'report_id'},
-					'error' => $dns_error,
-				};
-				next;
-			}
-			if(!$wanted) {
-				push @{$result{'skipped'}}, {
-					'domain' => $report->{'domain'},
-					'reason' => 'external rua address not authorized',
-				};
-				next;
-			}
-			my ($ok, $error) = $self->_deliver_report($report, $sendmail);
-			if($ok) {
-				push @{$result{'sent'}}, {
-					'domain' => $report->{'domain'},
-					'report_id' => $report->{'report_id'},
-					'recipients' => $report->{'recipients'},
-					'retried' => 1,
-				};
-			} else {
-				push @{$result{'failed'}}, {
-					'domain' => $report->{'domain'},
-					'report_id' => $report->{'report_id'},
-					'error' => $error,
-				};
-			}
-		}
+		$lock = $self->_lock_file('send');
+		$self->_retry_pending(\%result, $sendmail);
 	}
 
 	foreach my $domain ($self->_domains_with_unreported($begin, $end)) {
 		my @messages = $self->_messages_for_domain($domain, $begin, $end);
+		# Not guaranteed by the query above: a dry run holds no lock, so a
+		# sender may have reported these messages since
 		next unless(@messages);
 
 		my $latest = (sort {
@@ -1317,28 +1311,17 @@ sub send_reports
 		my $message_ids = [ map { $_->{'id'} } @messages ];
 
 		if(!@targets) {
-			my $reason = @wanted
-				? 'external rua address not authorized'
-				: 'no mailto rua in DMARC record';
-			push @{$result{'skipped'}}, {
+			my $report = {
 				'domain' => $domain,
-				'reason' => $reason,
+				'report_id' => _new_report_id($domain, $begin, $end),
+				'period_begin' => $begin,
+				'period_end' => $end,
+				'org_name' => $org_name,
+				'email' => $email,
+				'from_addr' => $from,
 			};
-			if(!$dry_run) {
-				my $report = {
-					'domain' => $domain,
-					'report_id' => _new_report_id($domain, $begin, $end),
-					'period_begin' => $begin,
-					'period_end' => $end,
-					'org_name' => $org_name,
-					'email' => $email,
-					'from_addr' => $from,
-					'recipients' => '',
-					'filename' => '',
-					'content' => '',
-				};
-				$self->_store_report($report, $message_ids, 'skipped', $reason);
-			}
+			my $reason = @wanted ? $config{'unauthorized'} : 'no mailto rua in DMARC record';
+			$self->_skip(\%result, $report, $message_ids, $reason, $dry_run);
 			next;
 		}
 
@@ -1347,17 +1330,7 @@ sub send_reports
 		);
 		my @recipients = _fit_rua_recipients($report, \@targets);
 		if(!@recipients) {
-			my $reason = 'report size exceeds all rua size limits';
-			push @{$result{'skipped'}}, {
-				'domain' => $domain,
-				'reason' => $reason,
-			};
-			if(!$dry_run) {
-				$report->{'recipients'} = '';
-				$report->{'filename'} = '';
-				$report->{'content'} = '';
-				$self->_store_report($report, $message_ids, 'skipped', $reason);
-			}
+			$self->_skip(\%result, $report, $message_ids, 'report size exceeds all rua size limits', $dry_run);
 			next;
 		}
 		$report->{'recipients'} = join(', ', map { $_->{'address'} } @recipients);
@@ -1369,23 +1342,71 @@ sub send_reports
 
 		$self->_store_report($report, $message_ids, 'pending', undef);
 		my ($ok, $error) = $self->_deliver_report($report, $sendmail);
-		if($ok) {
-			push @{$result{'sent'}}, {
-				'domain' => $domain,
-				'report_id' => $report->{'report_id'},
-				'recipients' => $report->{'recipients'},
-				'message_count' => $report->{'message_count'},
-			};
-		} else {
-			push @{$result{'failed'}}, {
-				'domain' => $domain,
-				'report_id' => $report->{'report_id'},
-				'error' => $error,
-			};
-		}
+		_file_outcome(\%result, $report, $ok, $error, 'message_count' => $report->{'message_count'});
 	}
 
 	return \%result;
+}
+
+# Purpose:  try again the reports that have not been delivered.
+# Entry:    the result of send_reports() and the program; the send lock is held.
+# Exit:     nothing; each report is filed in the result.
+# Effects:  DNS queries, mail and database updates.
+sub _retry_pending
+{
+	my ($self, $result, $sendmail) = @_;
+
+	foreach my $report ($self->pending_reports()) {
+		# An outside address may have withdrawn since the report was built
+		my ($wanted, $dns_error) = $self->_recheck_recipients($report);
+		if(defined($dns_error)) {
+			_file_outcome($result, $report, 0, $dns_error);
+		} elsif(!$wanted) {
+			push @{$result->{'skipped'}}, {
+				'domain' => $report->{'domain'},
+				'reason' => $config{'unauthorized'},
+			};
+		} else {
+			my ($ok, $error) = $self->_deliver_report($report, $sendmail);
+			_file_outcome($result, $report, $ok, $error, 'retried' => 1);
+		}
+	}
+	return;
+}
+
+# Purpose:  list a report as sent or failed.
+# Entry:    the result, the report, whether it went, the error if not, and any
+#           more fields for a sent one.
+# Exit:     nothing.
+# Effects:  adds one entry to the result.
+sub _file_outcome
+{
+	my ($result, $report, $ok, $error, %sent) = @_;
+
+	my %entry = ('domain' => $report->{'domain'}, 'report_id' => $report->{'report_id'});
+	if($ok) {
+		push @{$result->{'sent'}}, { %entry, 'recipients' => $report->{'recipients'}, %sent };
+	} else {
+		push @{$result->{'failed'}}, { %entry, 'error' => $error };
+	}
+	return;
+}
+
+# Purpose:  note a domain that gets no report.
+# Entry:    the result, the report, its message ids, the reason and dry_run.
+# Exit:     nothing.
+# Effects:  adds to the result; unless a dry run, stores an empty report so
+#           that the messages are not looked at again.
+sub _skip
+{
+	my ($self, $result, $report, $message_ids, $reason, $dry_run) = @_;
+
+	push @{$result->{'skipped'}}, { 'domain' => $report->{'domain'}, 'reason' => $reason };
+	return if($dry_run);
+
+	@{$report}{'recipients', 'filename', 'content'} = ('', '', '');
+	$self->_store_report($report, $message_ids, 'skipped', $reason);
+	return;
 }
 
 sub _domains_with_unreported
@@ -1470,7 +1491,8 @@ sub _build_xml
 	my ($self, $domain, $begin, $end, $org_name, $email, $report_id, $latest, $messages) = @_;
 
 	my $p = _policy_name($latest->{'p'});
-	my $sp = _sp_policy_name($latest->{'sp'}, $p);
+	# An unset sp is 0, whose letter names no policy, so it falls back to p
+	my $sp = _policy_name($latest->{'sp'}, $p);
 	my $adkim = _alignment_name($latest->{'adkim'});
 	my $aspf = _alignment_name($latest->{'aspf'});
 	my $pct = (defined($latest->{'pct'}) && $latest->{'pct'} =~ /\A\d+\z/ && $latest->{'pct'} <= 100)
@@ -1520,7 +1542,7 @@ sub _build_xml
 		$xml .= qq{    </identifiers>\n};
 		$xml .= qq{    <auth_results>\n};
 
-		foreach my $signature (@{$record->{'signatures'} || []}) {
+		foreach my $signature (@{$record->{'signatures'}}) {
 			$xml .= qq{      <dkim>\n};
 			$xml .= _element(4, 'domain', $signature->{'domain'});
 			$xml .= _element(4, 'selector', $signature->{'selector'})
@@ -1550,16 +1572,14 @@ sub _group_messages
 	my %groups;
 
 	foreach my $message (@$messages) {
+		# _signatures_for returns them in order, so equal sets already look
+		# equal: there is nothing to sort again
 		my @signatures = map {
 			{
 				'domain' => $_->{'domain'},
 				'selector' => $_->{'selector'} // '',
 				'result' => _dkim_result($_->{'result'}),
 			}
-		} sort {
-			($a->{'domain'} // '') cmp ($b->{'domain'} // '')
-				|| ($a->{'selector'} // '') cmp ($b->{'selector'} // '')
-				|| ($a->{'result'} // -1) <=> ($b->{'result'} // -1)
 		} $self->_signatures_for($message->{'id'});
 
 		my $disposition = _disposition($message->{'action'});
@@ -1576,21 +1596,19 @@ sub _group_messages
 			map { join("\x1e", $_->{'domain'}, $_->{'selector'}, $_->{'result'}) } @signatures,
 		);
 
-		if(!exists($groups{$key})) {
-			$groups{$key} = {
-				'key' => $key,
-				'count' => 0,
-				'source_ip' => $source_ip,
-				'disposition' => $disposition,
-				'dkim' => $dkim,
-				'spf' => $spf,
-				'header_from' => $header_from,
-				'envelope_from' => $envelope_from,
-				'spf_result' => $spf_result,
-				'signatures' => \@signatures,
-			};
-		}
-		$groups{$key}{'count'}++;
+		my $group = $groups{$key} ||= {
+			'key' => $key,
+			'count' => 0,
+			'source_ip' => $source_ip,
+			'disposition' => $disposition,
+			'dkim' => $dkim,
+			'spf' => $spf,
+			'header_from' => $header_from,
+			'envelope_from' => $envelope_from,
+			'spf_result' => $spf_result,
+			'signatures' => \@signatures,
+		};
+		$group->{'count'}++;
 	}
 
 	return sort {
@@ -1644,7 +1662,7 @@ sub _deliver_report
 	my ($self, $report, $sendmail) = @_;
 
 	return (0, 'Report has no ID') unless(defined($report->{'id'}));
-	return (0, 'Report has no content') unless(defined($report->{'content'}) && length($report->{'content'}));
+	return (0, 'Report has no content') unless(length($report->{'content'} // ''));
 
 	my @to;
 	foreach my $recipient (split(/,\s*/, $report->{'recipients'} // '')) {
@@ -1657,10 +1675,11 @@ sub _deliver_report
 	my $filename = $report->{'filename'};
 	my $domain = $report->{'domain'};
 	my $report_id = $report->{'report_id'};
-	foreach my $value ($from, $filename, $domain, $report_id) {
-		return (0, 'Report has an invalid header value')
-			if(!defined($value) || $value =~ /[\x00-\x1f\x7f]/ || $value eq '' || $value =~ /\A-/);
-	}
+	# Good means: not empty, no leading "-" and no control character.  One
+	# positive pattern says all three, and undef fails it as '' does.
+	return (0, 'Report has an invalid header value')
+		if(grep { ($_ // '') !~ /\A[^\x00-\x1f\x7f-][^\x00-\x1f\x7f]*\z/ }
+			$from, $filename, $domain, $report_id);
 
 	my %sent = map { $_ => 1 } grep { length } split(/,\s*/, $report->{'sent_recipients'} // '');
 	my @pending = grep { !$sent{$_} } @to;
@@ -1768,17 +1787,19 @@ sub _day_bounds
 		or croak "date must be YYYY-MM-DD: $date";
 
 	my $begin = eval { timegm(0, 0, 0, $day, $month - 1, $year) };
-	croak "Invalid date: $date" if($@ || !defined($begin));
+	# eval returns undef if timegm died
+	croak "Invalid date: $date" unless(defined($begin));
+	# Still needed: timegm reads a year below 1000 as some other year
 	my @check = gmtime($begin);
 	croak "Invalid date: $date"
 		unless($check[5] + 1900 == $year && $check[4] + 1 == $month && $check[3] == $day);
 
-	return ($begin, $begin + 86400);
+	return ($begin, $begin + $config{'seconds_per_day'});
 }
 
 sub _yesterday_utc
 {
-	my @then = gmtime(time() - 86400);
+	my @then = gmtime(time() - $config{'seconds_per_day'});
 
 	return sprintf('%04d-%02d-%02d', $then[5] + 1900, $then[4] + 1, $then[3]);
 }
@@ -1803,12 +1824,9 @@ sub _rua_recipients
 			next unless($uri =~ /\Amailto:(.+)\z/i);
 			my $address = $1;
 			$address =~ s/\?.*\z//;
+			# Removing the size limit and reading it are one operation
 			my $limit;
-			if($address =~ /!([0-9]+)([kmgt]?)\z/i) {
-				my ($count, $unit) = ($1, lc($2));
-				$address =~ s/![0-9]+[kmgt]?\z//i;
-				$limit = $count * $RUA_UNITS{$unit};
-			}
+			$limit = $1 * $RUA_UNITS{lc($2)} if($address =~ s/!([0-9]+)([kmgt]?)\z//i);
 			next unless(_valid_address($address));
 			next if($seen{$address}++);
 			push @recipients, {
@@ -1821,12 +1839,6 @@ sub _rua_recipients
 	return @recipients;
 }
 
-# Purpose:  apply RFC 7489 section 7.1, so that a DMARC record cannot direct
-#           reports at a domain which has not asked for them.
-# Entry:    the policy domain and the targets from _rua_recipients().
-# Exit:     (arrayref of targets allowed, undef), or (undef, error text) when
-#           DNS could not give an answer.
-# Effects:  queries DNS for targets outside the policy domain.
 # Purpose:  say whether an address domain needs no permission.
 # Entry:    the address domain and the policy domain, in lower case.
 # Exit:     true for the policy domain and its subdomains.
@@ -1871,10 +1883,16 @@ sub _recheck_recipients
 	return 1 if(@keep);
 
 	$self->{'_dbh'}->do("UPDATE reports SET status = 'skipped', error = ? WHERE id = ?",
-		undef, 'external rua address not authorized', $report->{'id'});
+		undef, $config{'unauthorized'}, $report->{'id'});
 	return 0;
 }
 
+# Purpose:  apply RFC 7489 section 7.1, so that a DMARC record cannot direct
+#           reports at a domain which has not asked for them.
+# Entry:    the policy domain and the targets from _rua_recipients().
+# Exit:     (arrayref of targets allowed, undef), or (undef, error text) when
+#           DNS could not give an answer.
+# Effects:  queries DNS for targets outside the policy domain.
 sub _authorized_recipients
 {
 	my ($self, $domain, $targets) = @_;
@@ -1903,13 +1921,16 @@ sub _authorized_recipients
 # Exit:     (arrayref of DMARC1 record texts, undef), empty if there is no
 #           agreement, or (undef, error text) on a temporary DNS failure.
 # Effects:  one DNS query.
+# Major premise: only NOERROR and NXDOMAIN are answers.
+# Conclusion: every other outcome, including a resolver that dies or cannot say
+#   why, is an error with a reason that is not empty.
 sub _report_records
 {
 	my ($self, $domain, $host) = @_;
 
 	my $name = "$domain._report._dmarc.$host";
 	# A name that cannot exist in DNS cannot hold an agreement
-	return ([], undef) unless(defined(_clean_domain($host)) && length($name) <= 253);
+	return ([], undef) unless(defined(_clean_domain($host)) && length($name) <= $config{'max_name'});
 
 	# A resolver that dies, or hands back nonsense, has not answered: that
 	# must not stop the reports for other domains
@@ -1927,8 +1948,10 @@ sub _report_records
 	};
 	if(!$answered) {
 		# The first line only, without where it was thrown
-		($rcode) = split(/\n/, $@);
+		# An exception may stringify to nothing
+		$rcode = (split(/\n/, "$@"))[0] // '';
 		$rcode =~ s/ at .+ line \d+\.?\z//;
+		$rcode ||= 'no reason given';
 	}
 	return (undef, "DNS lookup of $name failed: $rcode")
 		unless($answered && ($rcode eq 'NOERROR' || $rcode eq 'NXDOMAIN'));
@@ -1970,29 +1993,28 @@ sub _fit_rua_recipients
 	return @allowed;
 }
 
+# Major premise: an address is printable ASCII, holds no header punctuation,
+#   does not start with "-" and is local@domain.
+# Impossible after this: an empty address, or one with space or a line break.
 sub _valid_address
 {
 	my $address = shift;
 
-	return 0 unless(defined($address) && length($address));
-	# Mail headers are sent as they are, so only printable ASCII will do
-	return 0 if($address =~ /[^\x21-\x7e]/);
-	return 0 if($address =~ /[,<>"()\[\]\\]/);
-	return 0 if($address =~ /\A-/);
-	return 0 unless($address =~ /\A[^\@]+\@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/);
+	return 0 unless(defined($address));
 
-	return 1;
+	# The last pattern needs something each side of "@", so "not empty" follows
+	return ($address !~ /[^\x21-\x7e]|[,<>"()\[\]\\]|\A-/
+		&& $address =~ /\A[^\@]+\@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/) ? 1 : 0;
 }
 
 sub _address_domain
 {
 	my $address = shift;
 
-	return undef unless(defined($address));
-	my ($local, $domain) = $address =~ /\A(.+)\@([^\@]+)\z/;
-	return undef unless(defined($domain) && length($domain));
+	# [^@]+ cannot match nothing, so a domain that is captured is not empty
+	my ($domain) = ($address // '') =~ /\A.+\@([^\@]+)\z/;
 
-	return lc($domain);
+	return defined($domain) ? lc($domain) : undef;
 }
 
 # Purpose:  say whether a value can be used as text.
@@ -2048,36 +2070,21 @@ sub _pass_fail
 	return (defined($alignment) && $alignment == 4) ? 'pass' : 'fail';
 }
 
+# Major premise: only the letters n, q and r name a policy.
+# Conclusion: undef, '', 0 and anything else all fall back.
 sub _policy_name
 {
 	my ($value, $fallback) = @_;
 
-	$fallback //= 'none';
-	return $fallback if(!defined($value) || $value eq '');
-
-	my $character = _first_letter($value);
-	return 'none' if($character eq 'n');
-	return 'quarantine' if($character eq 'q');
-	return 'reject' if($character eq 'r');
-
-	return $fallback;
-}
-
-sub _sp_policy_name
-{
-	my ($value, $fallback) = @_;
-
-	return $fallback if(!defined($value) || $value eq '' || ($value =~ /\A-?\d+\z/ && $value == 0));
-
-	return _policy_name($value, $fallback);
+	return $POLICY_NAMES{_first_letter($value // '')} // $fallback // 'none';
 }
 
 sub _alignment_name
 {
 	my $value = shift;
 
-	return 'r' if(!defined($value) || $value eq '');
-	return _first_letter($value) eq 's' ? 's' : 'r';
+	# '' has no letter, so undef needs no test of its own: all but s is relaxed
+	return _first_letter($value // '') eq 's' ? 's' : 'r';
 }
 
 # Purpose:  read a policy or alignment value from the history file.
@@ -2099,29 +2106,29 @@ sub _first_letter
 	return $letter;
 }
 
+# Every key is a whole number, so only a whole number can find one: the lookup
+# is its own type check
 sub _spf_result
 {
 	my $code = shift;
 
-	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
-
-	return $SPF_RESULT_NAMES{$code} // 'none';
+	return $SPF_RESULT_NAMES{$code // ''} // 'none';
 }
 
+# Every key is a whole number, so only a whole number can find one: the lookup
+# is its own type check
 sub _dkim_result
 {
 	my $code = shift;
 
-	return 'none' unless(defined($code) && $code =~ /\A-?\d+\z/);
-
-	return $DKIM_RESULT_NAMES{$code} // 'none';
+	return $DKIM_RESULT_NAMES{$code // ''} // 'none';
 }
 
 sub _history_tail_hash
 {
 	my ($fh, $offset) = @_;
 
-	my $length = $offset < 256 ? $offset : 256;
+	my $length = $offset < $config{'tail'} ? $offset : $config{'tail'};
 	return md5_hex('') if($length == 0);
 
 	return undef unless(seek($fh, $offset - $length, SEEK_SET));
@@ -2132,30 +2139,31 @@ sub _history_tail_hash
 	return md5_hex($tail);
 }
 
+# Major premise: an address either ends in four numbers (IPv4, or IPv4 within
+#   IPv6), or has ":" and no "." (plain IPv6).
+# Conclusion: anything else, including '' and 1.2.3, need not reach inet_pton.
 sub _valid_ip
 {
 	my $ip = shift;
 
-	return 0 unless(defined($ip) && length($ip));
-	return 0 if($ip =~ /[^0-9A-Fa-f:.]/);
-	# inet_pton on Windows also accepts short forms such as 1.2.3, so
-	# insist on four numbers wherever there is an IPv4 address
+	return 0 unless(defined($ip) && $ip !~ /[^0-9A-Fa-f:.]/);
+	# inet_pton on Windows also accepts short forms such as 1.2.3
 	my $octet = qr/(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/;
-	return 0 if($ip !~ /(?:\A|:)$octet(?:\.$octet){3}\z/ && ($ip =~ /\./ || $ip !~ /:/));
-	return 1 if(defined eval { inet_pton(AF_INET, $ip) });
-	return 1 if(defined eval { inet_pton(AF_INET6, $ip) });
+	return 0 unless($ip =~ /(?:\A|:)$octet(?:\.$octet){3}\z/ || ($ip =~ /:/ && $ip !~ /\./));
 
-	return 0;
+	return (defined(eval { inet_pton(AF_INET, $ip) })
+		|| defined(eval { inet_pton(AF_INET6, $ip) })) ? 1 : 0;
 }
 
 sub _normalize_ip
 {
 	my $ip = shift;
 
-	return '' unless(defined($ip) && length($ip));
+	return '' unless(defined($ip));
 	if($ip =~ /:/ && $ip !~ /%/) {
 		my $packed = eval { inet_pton(AF_INET6, $ip) };
-		if(defined($packed) && length($packed) == 16) {
+		# inet_pton gives all 16 bytes or nothing
+		if(defined($packed)) {
 			return join(':', map { sprintf('%04x', $_) } unpack('n8', $packed));
 		}
 	}
@@ -2172,9 +2180,8 @@ sub _element
 
 sub _xml_escape
 {
-	my $text = shift;
+	my $text = shift // '';
 
-	$text = '' unless(defined($text));
 	$text =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
 	$text =~ s/&/&amp;/g;
 	$text =~ s/</&lt;/g;
@@ -2185,19 +2192,19 @@ sub _xml_escape
 	return $text;
 }
 
+# Major premise: a domain is dot-separated labels, at most 253 bytes long.
+# The pattern needs at least one character, so "not empty" follows from it.
 sub _clean_domain
 {
-	my $domain = shift;
+	my $domain = _clean_text(shift);
 
 	return undef unless(defined($domain));
-	$domain = _clean_text($domain);
-	return undef unless(defined($domain) && length($domain));
 	$domain = lc($domain);
 	$domain =~ s/\.\z//;
-	return undef if(length($domain) > 253);
-	return undef unless($domain =~ /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\z/);
 
-	return $domain;
+	return (length($domain) <= $config{'max_name'}
+		&& $domain =~ /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\z/)
+		? $domain : undef;
 }
 
 sub _clean_text
