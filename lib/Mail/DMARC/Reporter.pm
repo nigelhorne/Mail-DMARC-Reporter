@@ -49,6 +49,8 @@ my %config = (
 	'busy_timeout_ms' => 5000,
 	'seconds_per_day' => 86400,
 	'sendmail' => '/usr/sbin/sendmail',
+	# The search path used under taint mode
+	'safe_path' => '/usr/bin:/bin',
 	'unauthorized' => 'external rua address not authorized',
 );
 
@@ -60,9 +62,12 @@ my $LABEL = qr{ [a-z0-9] (?: [a-z0-9-]{0,61} [a-z0-9] )? }x;
 # one way to divide a string, and no way to backtrack between labels.
 my $DOMAIN = qr{ \A $LABEL (?: \. $LABEL )* \z }x;
 
+# The local part is limited to the RFC 5322 "atext" characters and dots.
+# Others, such as ":" and ";", have a meaning in a To: header, where one
+# address could then be read as two
 my $ADDRESS = qr{
 	\A
-	[^\@]+                              # the local part
+	[A-Za-z0-9!\#\$%&'*+/=?^_`{|}~.-]+   # the local part
 	\@                                  # the only at sign allowed
 	[A-Za-z0-9]                         # the host starts with a letter or digit
 	(?: [A-Za-z0-9.-]* [A-Za-z0-9] )?   # and ends with one
@@ -367,32 +372,16 @@ L<Mail::DMARC::Reporter::Installation>.
 
 =head1 COMMON PITFALLS
 
-=head2 Outside settings replace your arguments
+=head2 Outside settings
 
 C<new> also reads settings from environment variables and configuration files
-(see L<Object::Configure>).  They B<replace> what your program passes:
+(see L<Object::Configure>).  A C<db> or C<max_recipients> that your program
+passes always wins, as does C<resolver>.  This includes C<--db> on the command
+line.  Outside settings only fill in what was not passed.
 
-=over 4
-
-=item 1.
-
-An environment variable, such as C<Mail__DMARC__Reporter__db>, wins over
-everything.
-
-=item 2.
-
-Next comes a configuration file: one named with C<config_file>, or files that
-L<Object::Configure> finds by itself, for example under F<~/.conf>.  A C<db>
-entry in a general section (C<global> or C<UNIVERSAL>) counts too.
-
-=item 3.
-
-The argument you pass is used only if nothing above sets it.
-
-=back
-
-This is also true for C<--db> on the command line.  If the wrong database is
-being used, look at the environment and these files first.
+Some configuration files are looked for in the directories F<conf> and
+F<config> below the current directory.  Run the programs from a directory
+that other users cannot write to.
 
 Settings for this module are single values.  Sources are not combined: a
 later source replaces the whole value of an earlier one.
@@ -527,9 +516,10 @@ report is sent to, 10 by default.  Later addresses in its C<rua> are ignored.
 
 Settings are also read through L<Object::Configure>, from configuration files
 (one may be named with C<config_file>) and from environment variables such as
-C<Mail__DMARC__Reporter__db>.  B<A setting found there replaces the argument
-given to C<new>.>  They are read only when at least one argument is given, if
-only an empty hash reference.
+C<Mail__DMARC__Reporter__db>.  They are used only for what was not given to
+C<new>: C<db>, C<max_recipients> and C<resolver> arguments always win.  Outside
+settings are read only when at least one argument is given, if only an empty
+hash reference.
 
 =head3 RETURNS
 
@@ -584,10 +574,15 @@ sub new
 	local ($@, $!, $?);
 
 	my $params = Params::Get::get_params('db', @_);
-	# An object to make DNS queries with can only come from the program:
-	# a setting from outside would be no more than a string
+	# Object::Configure also reads ./conf and ./config, so whoever controls
+	# the current directory can supply settings.  They must not redirect the
+	# database, widen the recipient cap or replace the resolver, so what the
+	# program passed is put back.
+	my %asked = map { $_ => $params->{$_} }
+		grep { defined($params->{$_}) } qw(db max_recipients);
 	my $resolver = $params->{'resolver'};
 	$params = Object::Configure::configure($class, $params);
+	@{$params}{keys %asked} = values %asked;
 
 	my $db = $params->{'db'};
 	# length(undef) is false, so one test covers both a missing and an empty db
@@ -598,6 +593,8 @@ sub new
 	croak 'db must be a file name' if(!_is_text($db) || $db =~ /\0/);
 	# DBI splits the data source at semicolons, so another file would be opened
 	croak 'db must not contain a semicolon' if($db =~ /;/);
+	# Both checks have passed: the capture tells taint mode so
+	($db) = "$db" =~ /\A([^\0;]+)\z/;
 
 	my $max_recipients = $params->{'max_recipients'} // $config{'max_recipients'};
 	croak 'max_recipients must be a positive whole number'
@@ -1324,6 +1321,10 @@ sub send_reports
 	croak "from is not a valid address: $from" unless(_valid_address($from));
 	_check_header_text('sendmail', $sendmail);
 
+	# Checked above; the captures tell taint mode so
+	($sendmail) = "$sendmail" =~ /\A([^\x00-\x1f\x7f]+)\z/;
+	($from) = "$from" =~ /\A([^\x00-\x20\x7f]+)\z/;
+
 	my %result = (
 		'sent' => [],
 		'failed' => [],
@@ -1750,6 +1751,12 @@ sub _deliver_report
 	}
 
 	local $SIG{'PIPE'} = sub { };
+	# Taint mode will not run a program with the caller's search path
+	local @ENV{qw(PATH IFS CDPATH ENV BASH_ENV)} = @ENV{qw(PATH IFS CDPATH ENV BASH_ENV)};
+	if(${^TAINT}) {
+		delete @ENV{qw(IFS CDPATH ENV BASH_ENV)};
+		$ENV{'PATH'} = $config{'safe_path'};
+	}
 	# Keep the caller's output record separator out of the email
 	local $\;
 	foreach my $recipient (@pending) {
@@ -2072,9 +2079,8 @@ sub _valid_address
 
 	return 0 unless(defined($address));
 
-	# The last pattern needs something each side of "@", so "not empty" follows
-	return ($address !~ /[^\x21-\x7e]|[,<>"()\[\]\\]|\A-/
-		&& $address =~ $ADDRESS) ? 1 : 0;
+	# A leading "-" could be taken for an option
+	return ($address !~ /\A-/ && $address =~ $ADDRESS) ? 1 : 0;
 }
 
 sub _address_domain

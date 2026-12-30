@@ -249,20 +249,16 @@ feed it is described, step by step, in
 
 ## Common Pitfalls
 
-### Outside Settings Replace Your Arguments
+### Outside Settings
 
 `new` also reads settings from environment variables and configuration files
-(see [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure)).  They **replace** what your program passes:
+(see [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure)).  A `db` or `max_recipients` that your program
+passes always wins, as does `resolver`.  This includes `--db` on the command
+line.  Outside settings only fill in what was not passed.
 
-1. An environment variable, such as `Mail__DMARC__Reporter__db`, wins over
-everything.
-2. Next comes a configuration file: one named with `config_file`, or files that
-[Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure) finds by itself, for example under `~/.conf`.  A `db`
-entry in a general section (`global` or `UNIVERSAL`) counts too.
-3. The argument you pass is used only if nothing above sets it.
-
-This is also true for `--db` on the command line.  If the wrong database is
-being used, look at the environment and these files first.
+Some configuration files are looked for in the directories `conf` and
+`config` below the current directory.  Run the programs from a directory
+that other users cannot write to.
 
 Settings for this module are single values.  Sources are not combined: a
 later source replaces the whole value of an earlier one.
@@ -376,9 +372,10 @@ report is sent to, 10 by default.  Later addresses in its `rua` are ignored.
 
 Settings are also read through [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure), from configuration files
 (one may be named with `config_file`) and from environment variables such as
-`Mail__DMARC__Reporter__db`.  **A setting found there replaces the argument
-given to `new`.**  They are read only when at least one argument is given, if
-only an empty hash reference.
+`Mail__DMARC__Reporter__db`.  They are used only for what was not given to
+`new`: `db`, `max_recipients` and `resolver` arguments always win.  Outside
+settings are read only when at least one argument is given, if only an empty
+hash reference.
 
 #### Returns
 
