@@ -537,7 +537,7 @@ Make an object that imports history and sends reports.
 #### Arguments
 
 `db` is the SQLite database file.  It is required, must be a string or an
-object that stringifies to one, and must not contain a semicolon.  `:memory:` gives a temporary database.
+object that stringifies to one, and must not contain a semicolon or a NUL byte.  `:memory:` gives a temporary database.
 
 The arguments may be given as a list of names and values or as a hash
 reference, and `db` may also be given by itself.
@@ -589,19 +589,12 @@ Creates the database file and any missing tables and columns.
     Message                          Meaning                  Resolution
     Usage: ...::new(db => $val)      No arguments at all      Pass db
     db is required                   db is empty              Pass db
-    db must be a file name           db is a reference        Pass a string
+    db must be a file name           Reference, glob or NUL   Pass a string
     db must not contain a semicolon  DBI would split it       Rename the file
 ```
 
 Errors from [DBI](https://metacpan.org/pod/DBI) are passed on, as are those from [Object::Configure](https://metacpan.org/pod/Object%3A%3AConfigure),
 such as for a `config_file` that does not exist.
-
-#### Formal Specification
-
-```
-    New ≙ [ db? : PATH; self! : Reporter |
-            db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
-```
 
 ### Import\_History
 
@@ -613,7 +606,8 @@ Store each message once.
 
 #### Arguments
 
-The path of the history file, as the only argument.
+The path of the history file, as the only argument.  It must be a regular file
+or the null device.
 
 #### Returns
 
@@ -655,6 +649,8 @@ reached.  On any error nothing is stored.
     Message                     Meaning                        Resolution
     history path is required    No path was given              Pass the path
     Cannot open PATH: REASON    Unreadable, or a directory     Check the path
+    Cannot open PATH: not a regular file
+                                A device or pipe               Use a regular file
     Cannot lock PATH: REASON    A lock was refused             Check the filesystem
     Cannot open lock file PATH: REASON
                                 db.import.lock is unusable     Check permissions
@@ -741,7 +737,8 @@ Deliver each message's result to its domain owner once.
 
 #### Arguments
 
-A list of name and value pairs:
+A list of name and value pairs.  The text values must be strings, or objects
+that stringify.  An email address must be printable ASCII.
 
 - `org_name`
 
@@ -844,6 +841,8 @@ These are thrown:
     Message                             Meaning                 Resolution
     NAME is required                    org_name, email, from   Pass a value
                                         or sendmail is empty
+    NAME must be a string               The same four are a     Pass a string
+                                        reference or glob
     NAME contains a control character   The same four           Remove it
     email is not a valid address: X     Bad contact address     Correct it
     from is not a valid address: X      Bad sender address      Correct it
@@ -1003,6 +1002,8 @@ mail and you only need aggregate reports.
 
 - [Configure an Object at Runtime](https://metacpan.org/pod/Object%3A%3AConfigure)
 - [Test Dashboard](https://nigelhorne.github.io/Mail-DMARC-Reporter/coverage/)
+- [Mail-Send-DKIM](https://metacpan.org/pod/Mail-Send-DKIM)
+- [Log-Dispatch-Email-DKIM](https://metacpan.org/pod/Log-Dispatch-Email-DKIM)
 
 [Mail::DMARC](https://metacpan.org/pod/Mail::DMARC),
 [Mail::DMARC::Report](https://metacpan.org/pod/Mail::DMARC::Report),
@@ -1013,6 +1014,15 @@ RFC 7489, `dmarc-import-history`, `dmarc-send-reports`.
 
 Nigel Horne, `<njh at nigelhorne.com>`
 
+## Formal Specification
+
+### New
+
+```
+    New ≙ [ db? : PATH; self! : Reporter |
+            db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
+```
+
 ## Licence
 
 Copyright 2026 Nigel Horne.
@@ -1020,11 +1030,3 @@ Copyright 2026 Nigel Horne.
 Usage is subject to the GPL2 licence terms.
 If you use it,
 please let me know.
-
-## Pod Errors
-
-Hey! **The above document had some coding errors, which are explained below:**
-
-- Around line 613:
-
-    Non-ASCII character seen before =encoding in '≙'. Assuming UTF-8

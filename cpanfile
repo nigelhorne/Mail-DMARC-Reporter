@@ -9,6 +9,7 @@ requires 'Digest::MD5';
 requires 'Encode';
 requires 'Errno';
 requires 'Fcntl';
+requires 'File::Spec';
 requires 'FindBin';
 requires 'Getopt::Long';
 requires 'IO::Compress::Gzip';

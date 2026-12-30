@@ -11,6 +11,7 @@ MANIFEST
 MANIFEST.SKIP
 README.md
 SECURITY.md
+t/edge_cases.t
 t/external.t
 t/function.t
 t/import.t

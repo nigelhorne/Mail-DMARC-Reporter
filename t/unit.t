@@ -78,6 +78,8 @@ my %ledger = map { $_ => 1 } (
 	'Usage',
 	'db is required',
 	'db must be a file name',
+	'must be a string',
+	'not a regular file',
 	'db must not contain a semicolon',
 	'history path is required',
 	'Cannot open',
@@ -265,6 +267,7 @@ subtest 'new' => sub {
 	seen('Usage');
 	croaks(sub { $CLASS->new('db' => '') }, 'db is required', 'db is required');
 	croaks(sub { $CLASS->new('db' => [1]) }, 'db must be a file name', 'db must be a file name');
+	croaks(sub { $CLASS->new('db' => "a\0b") }, 'db must be a file name', 'db must be a file name');
 	croaks(sub { $CLASS->new('db' => 'a;b') }, 'db must not contain a semicolon', 'db must not contain a semicolon');
 
 	my $connect = mock_scoped('DBI::connect' => sub { die "disk on fire\n" });
@@ -289,6 +292,16 @@ subtest 'import_history' => sub {
 	croaks(sub { $reporter->import_history() }, 'history path is required', 'history path is required');
 	croaks(sub { $reporter->import_history('') }, 'history path is required', 'history path is required');
 	croaks(sub { $reporter->import_history("$dir/none") }, "Cannot open $dir/none: " . errno_text(ENOENT), 'Cannot open');
+	{
+		# A character device that is not the null device
+		my $device = '/dev/zero';
+		if(-c $device) {
+			croaks(sub { $reporter->import_history($device) },
+				"Cannot open $device: not a regular file", 'not a regular file');
+		} else {
+			seen('not a regular file');
+		}
+	}
 	croaks(sub { $reporter->import_history($dir) }, "Cannot open $dir: " . errno_text(EISDIR), 'Cannot open');
 
 	$path = write_file(history());
@@ -414,6 +427,7 @@ subtest 'send_reports refuses bad arguments' => sub {
 		croaks(sub { send_day($reporter, $name => '') }, "$name is required", "$name is required");
 		croaks(sub { send_day($reporter, $name => "a\nb") }, "$name contains a control character", 'contains a control character');
 	}
+	croaks(sub { send_day($reporter, 'org_name' => []) }, 'org_name must be a string', 'must be a string');
 	croaks(sub { send_day($reporter, 'email' => 'nobody') }, 'email is not a valid address: nobody', 'email is not a valid address');
 	croaks(sub { send_day($reporter, 'from' => 'nobody') }, 'from is not a valid address: nobody', 'from is not a valid address');
 	croaks(sub { send_day($reporter, 'date' => 'today') }, 'date must be YYYY-MM-DD: today', 'date must be YYYY-MM-DD');

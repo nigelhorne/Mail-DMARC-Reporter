@@ -19,6 +19,7 @@ use Digest::MD5 qw(md5_hex);
 use Encode qw(encode);
 use Errno qw(EISDIR);
 use Fcntl qw(:flock SEEK_SET);
+use File::Spec;
 use IO::Compress::Gzip qw(gzip $GzipError);
 use MIME::Base64 qw(decode_base64 encode_base64);
 use Net::DNS;
@@ -557,7 +558,7 @@ Make an object that imports history and sends reports.
 =head3 ARGUMENTS
 
 C<db> is the SQLite database file.  It is required, must be a string or an
-object that stringifies to one, and must not contain a semicolon.  C<:memory:> gives a temporary database.
+object that stringifies to one, and must not contain a semicolon or a NUL byte.  C<:memory:> gives a temporary database.
 
 The arguments may be given as a list of names and values or as a hash
 reference, and C<db> may also be given by itself.
@@ -602,16 +603,11 @@ Creates the database file and any missing tables and columns.
 	Message                          Meaning                  Resolution
 	Usage: ...::new(db => $val)      No arguments at all      Pass db
 	db is required                   db is empty              Pass db
-	db must be a file name           db is a reference        Pass a string
+	db must be a file name           Reference, glob or NUL   Pass a string
 	db must not contain a semicolon  DBI would split it       Rename the file
 
 Errors from L<DBI> are passed on, as are those from L<Object::Configure>,
 such as for a C<config_file> that does not exist.
-
-=head3 FORMAL SPECIFICATION
-
-	New ≙ [ db? : PATH; self! : Reporter |
-		db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
 
 =cut
 
@@ -629,7 +625,9 @@ sub new
 	croak 'db is required' unless(defined($db) && length($db));
 	# A reference would become a file called ARRAY(0x...) or the like; only
 	# an object that says what its name is, such as a path object, will do
-	croak 'db must be a file name' if(ref($db) && !(blessed($db) && overload::Method($db, '""')));
+	# A glob would name a file after the handle, and SQLite stops reading a
+	# name at a NUL, so either would silently make the wrong file
+	croak 'db must be a file name' if(!_is_text($db) || $db =~ /\0/);
 	# DBI splits the data source at semicolons, so another file would be opened
 	croak 'db must not contain a semicolon' if($db =~ /;/);
 
@@ -776,6 +774,10 @@ sub import_history
 		local $! = EISDIR;
 		croak "Cannot open $path: $!";
 	}
+	# Reading a device such as /dev/urandom, or opening a pipe that nothing
+	# writes to, would never return.  The null device is harmless.
+	croak "Cannot open $path: not a regular file"
+		if(-e $path && !-f _ && $path ne File::Spec->devnull());
 	# Offsets are saved in bytes, so lines must not be translated: with
 	# CRLF conversion, as on Windows, tell() and read() would disagree
 	open(my $fh, '<:raw', $path) or croak "Cannot open $path: $!";
@@ -872,8 +874,11 @@ sub import_history
 			$count++ if($self->_insert_record($record));
 		}
 
+		# A short read is not a system error, so leave nothing stale in $!
+		$! = 0;
 		my $tail_hash = _history_tail_hash($fh, $last_complete);
-		croak "Cannot read $path: $!" unless(defined($tail_hash));
+		croak "Cannot read $path: " . ($! || 'unexpected end of file')
+			unless(defined($tail_hash));
 		$dbh->do(q{
 			INSERT OR REPLACE INTO import_state (path, inode, offset, tail_hash) VALUES (?, ?, ?, ?)
 		}, undef, $path, $ino, $last_complete, $tail_hash);
@@ -1478,7 +1483,7 @@ sub _day_bounds
 {
 	my $date = shift;
 
-	my ($year, $month, $day) = $date =~ /\A(\d{4})-(\d{2})-(\d{2})\z/
+	my ($year, $month, $day) = $date =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/
 		or croak "date must be YYYY-MM-DD: $date";
 
 	my $begin = eval { timegm(0, 0, 0, $day, $month - 1, $year) };
@@ -1583,6 +1588,7 @@ sub _report_records
 	my $answered = eval {
 		my $reply = $self->{'resolver'}->send($name, 'TXT');
 		$rcode = $reply ? $reply->header->rcode() : $self->{'resolver'}->errorstring();
+		$rcode ||= 'no reason given';
 		if($rcode eq 'NOERROR') {
 			@records = grep { /\Av\s*=\s*DMARC1\s*(?:;|\z)/ }
 				map { join('', $_->txtdata()) }
@@ -1640,7 +1646,9 @@ sub _valid_address
 	my $address = shift;
 
 	return 0 unless(defined($address) && length($address));
-	return 0 if($address =~ /[\x00-\x1f\x7f,\s<>"()\[\]\\]/);
+	# Mail headers are sent as they are, so only printable ASCII will do
+	return 0 if($address =~ /[^\x21-\x7e]/);
+	return 0 if($address =~ /[,<>"()\[\]\\]/);
 	return 0 if($address =~ /\A-/);
 	return 0 unless($address =~ /\A[^\@]+\@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/);
 
@@ -1658,11 +1666,24 @@ sub _address_domain
 	return lc($domain);
 }
 
+# Purpose:  say whether a value can be used as text.
+# Entry:    any defined value.
+# Exit:     true for a string, or an object that stringifies.
+# Effects:  none.
+sub _is_text
+{
+	my $value = shift;
+
+	return !!(blessed($value) && overload::Method($value, '""')) if(ref($value));
+	return ref(\$value) ne 'GLOB';
+}
+
 sub _check_header_text
 {
 	my ($name, $value) = @_;
 
 	croak "$name is required" unless(defined($value) && length($value));
+	croak "$name must be a string" unless(_is_text($value));
 	croak "$name contains a control character" if($value =~ /[\x00-\x1f\x7f]/);
 
 	return;
@@ -1891,7 +1912,8 @@ Store each message once.
 
 =head3 ARGUMENTS
 
-The path of the history file, as the only argument.
+The path of the history file, as the only argument.  It must be a regular file
+or the null device.
 
 =head3 RETURNS
 
@@ -1926,6 +1948,8 @@ reached.  On any error nothing is stored.
 	Message                     Meaning                        Resolution
 	history path is required    No path was given              Pass the path
 	Cannot open PATH: REASON    Unreadable, or a directory     Check the path
+	Cannot open PATH: not a regular file
+	                            A device or pipe               Use a regular file
 	Cannot lock PATH: REASON    A lock was refused             Check the filesystem
 	Cannot open lock file PATH: REASON
 	                            db.import.lock is unusable     Check permissions
@@ -2001,7 +2025,8 @@ Deliver each message's result to its domain owner once.
 
 =head3 ARGUMENTS
 
-A list of name and value pairs:
+A list of name and value pairs.  The text values must be strings, or objects
+that stringify.  An email address must be printable ASCII.
 
 =over 4
 
@@ -2105,6 +2130,8 @@ These are thrown:
 	Message                             Meaning                 Resolution
 	NAME is required                    org_name, email, from   Pass a value
 	                                    or sendmail is empty
+	NAME must be a string               The same four are a     Pass a string
+	                                    reference or glob
 	NAME contains a control character   The same four           Remove it
 	email is not a valid address: X     Bad contact address     Correct it
 	from is not a valid address: X      Bad sender address      Correct it
@@ -2299,6 +2326,10 @@ mail and you only need aggregate reports.
 
 =item * L<Test Dashboard|https://nigelhorne.github.io/Mail-DMARC-Reporter/coverage/>
 
+=item * L<Mail-Send-DKIM>
+
+=item * L<Log-Dispatch-Email-DKIM>
+
 =back
 
 L<Mail::DMARC|https://metacpan.org/pod/Mail::DMARC>,
@@ -2309,6 +2340,13 @@ RFC 7489, C<dmarc-import-history>, C<dmarc-send-reports>.
 =head1 AUTHOR
 
 Nigel Horne, C<< <njh at nigelhorne.com> >>
+
+=head1 FORMAL SPECIFICATION
+
+=head2 new
+
+	New ≙ [ db? : PATH; self! : Reporter |
+		db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
 
 =head1 LICENCE
 

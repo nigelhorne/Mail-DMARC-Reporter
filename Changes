@@ -33,6 +33,12 @@ Revision history for Mail-DMARC-Reporter
 	- Read the history file without CRLF translation, which broke imports
 	  on Windows.
 	- Run the tests on Windows.
+	- Refuse a history file that is a device or a pipe, which could hang.
+	- Refuse a database name that is a glob or holds a NUL byte, and text
+	  arguments that are references.
+	- Refuse email addresses that are not printable ASCII.
+	- Accept only ASCII digits in a date.
+	- Add edge case tests.
 	- A DNS resolver that dies fails only the domain being looked up.
 	- Add integration tests.
 	- Take arguments through Params::Get.

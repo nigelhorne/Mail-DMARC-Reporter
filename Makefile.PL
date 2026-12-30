@@ -38,6 +38,7 @@ WriteMakefile(
 		'Encode' => 0,
 		'Errno' => 0,
 		'Fcntl' => 0,
+		'File::Spec' => 0,
 		'FindBin' => 0,
 		'Getopt::Long' => 0,
 		'IO::Compress::Gzip' => 0,
