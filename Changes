@@ -28,3 +28,5 @@ Revision history for Mail-DMARC-Reporter
 	- Do not die on an absurd policy or alignment number.
 	- Ignore numbers too long to be integers.
 	- Add white-box function tests.
+	- Leave the caller's $@, $! and $? alone.
+	- Document each method fully and add black-box unit tests.

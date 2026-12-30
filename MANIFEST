@@ -14,3 +14,4 @@ t/function.t
 t/import.t
 t/locales.t
 t/report.t
+t/unit.t

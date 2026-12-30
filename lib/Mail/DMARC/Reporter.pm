@@ -55,6 +55,8 @@ my %DKIM_RESULT_NAMES = (
 sub new
 {
 	my ($class, %args) = @_;
+	# Success must not disturb the caller's error variables
+	local ($@, $!, $?);
 
 	my $db = $args{'db'};
 	croak 'db is required' unless(defined($db) && length($db));
@@ -193,6 +195,8 @@ sub _lock_file
 sub import_history
 {
 	my ($self, $path) = @_;
+	# Success must not disturb the caller's error variables
+	local ($@, $!, $?);
 
 	croak 'history path is required' unless(defined($path) && length($path));
 
@@ -371,6 +375,8 @@ sub _insert_record
 sub pending_reports
 {
 	my $self = shift;
+	# Success must not disturb the caller's error variables
+	local ($@, $!, $?);
 
 	my $rows = $self->{'_dbh'}->selectall_arrayref(q{
 		SELECT * FROM reports WHERE status IN ('pending', 'failed') ORDER BY id
@@ -382,6 +388,8 @@ sub pending_reports
 sub send_reports
 {
 	my ($self, %args) = @_;
+	# Success must not disturb the caller's error variables
+	local ($@, $!, $?);
 
 	my $date = defined($args{'date'}) ? $args{'date'} : _yesterday_utc();
 	my ($begin, $end) = _day_bounds($date);
@@ -1282,6 +1290,8 @@ sub _int_value
 
 __END__
 
+=encoding utf-8
+
 =head1 NAME
 
 Mail::DMARC::Reporter - create and send DMARC aggregate reports from OpenDMARC history
@@ -1683,74 +1693,186 @@ processes mail with a DMARC record.
 
 =head1 METHODS
 
+Every method leaves C<$_>, C<$!>, C<$?> and any running C<alarm> as it found
+them, and leaves C<$@> alone unless it dies.
+
 =head2 new
 
-	my $reporter = Mail::DMARC::Reporter->new(db => $path);
+Opens or creates the database.
 
-Opens or creates the SQLite database at C<$path>, creates the tables if they
-do not exist, and returns the object.  C<db> is required and must not contain a
-semicolon.  C<:memory:> is accepted for a temporary database.
+=head3 PURPOSE
+
+Make an object that imports history and sends reports.
+
+=head3 ARGUMENTS
+
+C<db> is the SQLite database file.  It is required and must not contain a
+semicolon.  C<:memory:> gives a temporary database.
 
 C<resolver> is optional.  It is the object used for DNS queries, by default a
 new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
 
+=head3 RETURNS
+
+A C<Mail::DMARC::Reporter> object.
+
+=head3 SIDE EFFECTS
+
+Creates the database file and any missing tables and columns.
+
+=head3 EXAMPLE
+
+	my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
+
+=head3 API SPECIFICATION
+
+=head4 Input
+
+	{
+		db => { type => 'string', min => 1 },
+		resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
+	}
+
+=head4 Output
+
+	{ type => 'object', isa => 'Mail::DMARC::Reporter' }
+
+=head3 MESSAGES
+
+	Message                          Meaning                  Resolution
+	db is required                   No db was given          Pass db
+	db must not contain a semicolon  DBI would split it       Rename the file
+
+Errors from L<DBI> are passed on.
+
+=head3 FORMAL SPECIFICATION
+
+	New ≙ [ db? : PATH; self! : Reporter |
+		db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
+
 =head2 import_history
 
-	my $count = $reporter->import_history($path);
+Reads new records from an OpenDMARC history file.
 
-Reads new records from the OpenDMARC history file at C<$path> and stores them.
-Returns the number of message records imported.  It croaks if C<$path> cannot
-be read or is a directory.  Unknown history keys are
-ignored.  Records without a valid C<From:> domain, source address, receipt
-time or job identifier are ignored.  The file is read under a shared lock.
+=head3 PURPOSE
+
+Store each message once.
+
+=head3 ARGUMENTS
+
+The path of the history file, as the only argument.
+
+=head3 RETURNS
+
+The number of message records imported, which may be 0.  Unknown history keys
+are ignored.  Records without a valid C<From:> domain, source address, receipt
+time or job identifier are ignored.  A record still being written is left for
+the next call.
+
+=head3 SIDE EFFECTS
+
+Takes a shared lock on the history file and, unless the database is in memory,
+an exclusive lock on C<db.import.lock>.  Stores the messages and the position
+reached.  On any error nothing is stored.
+
+=head3 EXAMPLE
+
+	my $count = $reporter->import_history('/var/spool/opendmarc/history.dat');
+	print "Imported $count\n";
+
+=head3 API SPECIFICATION
+
+=head4 Input
+
+	{ path => { type => 'string', min => 1 } }
+
+=head4 Output
+
+	{ type => 'integer', min => 0 }
+
+=head3 MESSAGES
+
+	Message                     Meaning                        Resolution
+	history path is required    No path was given              Pass the path
+	Cannot open PATH: REASON    Unreadable, or a directory     Check the path
+	Cannot lock PATH: REASON    A lock was refused             Check the filesystem
+	Cannot open lock file PATH: REASON
+	                            db.import.lock is unusable     Check permissions
+	Cannot seek PATH: REASON    Not a seekable file            Use a regular file
+	Cannot read PATH: REASON    Reading back failed            Check the file
+	Cannot import history       A failure with no description  Check the database
+
+Errors from L<DBI> are passed on.
+
+=head3 FORMAL SPECIFICATION
+
+	Import ≙ [ ΔDatabase; path? : PATH; count! : ℕ |
+		let new == complete(unread(path?)) •
+			messages' = messages ⁀ valid(new) ∧ count! = #(valid(new)) ]
 
 =head2 pending_reports
 
-	my @reports = $reporter->pending_reports();
+Lists reports that have not been delivered.
 
-Returns the rows for reports with status C<pending> or C<failed>, oldest
-first.  Each row is a hash reference with the columns of the C<reports> table.
+=head3 PURPOSE
+
+Show what the next run will retry.
+
+=head3 ARGUMENTS
+
+None.
+
+=head3 RETURNS
+
+A list of hash references, one for each report with status C<pending> or
+C<failed>, oldest first.  Each has the columns of the C<reports> table.  In
+scalar context it returns the number of them.
+
+=head3 SIDE EFFECTS
+
+None.
+
+=head3 EXAMPLE
+
+	foreach my $report ($reporter->pending_reports()) {
+		print "$report->{domain}: $report->{status}\n";
+	}
+
+=head3 API SPECIFICATION
+
+=head4 Input
+
+	{}
+
+=head4 Output
+
+	{ type => 'arrayref', element_type => 'hashref' }
+
+The schema describes the returned list collected into an array.
+
+=head3 MESSAGES
+
+None of its own.  Errors from L<DBI> are passed on.
+
+=head3 FORMAL SPECIFICATION
+
+	Pending ≙ [ ΞDatabase; rows! : seq Report |
+		ran rows! = { r : reports | r.status ∈ {pending, failed} } ∧
+		∀ i, j : dom rows! | i < j • (rows! i).id < (rows! j).id ]
 
 =head2 send_reports
 
-	my $result = $reporter->send_reports(%args);
+Retries undelivered reports, then builds and sends reports for one UTC day.
 
-Retries pending and failed reports, then builds and sends reports for the
-selected UTC day.  Returns a hash reference with these keys:
+=head3 PURPOSE
 
-=over 4
+Deliver each message's result to its domain owner once.
 
-=item C<sent>
+=head3 ARGUMENTS
 
-Reports sent in this run, including retried reports.  Each item has C<domain>,
-C<report_id> and C<recipients>, and C<message_count> for a new report.
-
-=item C<failed>
-
-Reports that could not be sent.  Each item has C<domain>, C<report_id> and
-C<error>.  A domain whose external address could not be checked has no
-C<report_id>; run its date again once DNS works.
-
-=item C<skipped>
-
-Domains with messages in the day but no usable C<mailto:> reporting address,
-no authorized one, or no reporting address whose size limit accepts the report.  Each item has
-C<domain> and C<reason>.
-
-=item C<previews>
-
-Reports generated by a dry run.  Each item has the report fields and the XML
-in C<xml>.  A dry run sends nothing and writes nothing to the database.
-
-=back
-
-The arguments are:
+A list of name and value pairs:
 
 =over 4
-
-=item C<date>
-
-The UTC day to report, as C<YYYY-MM-DD>.  The default is yesterday in UTC.
 
 =item C<org_name>
 
@@ -1766,6 +1888,10 @@ valid email address.
 The envelope sender and C<From:> address of the report email.  Defaults to
 C<email>.  Must be a valid email address.
 
+=item C<date>
+
+The UTC day to report, as C<YYYY-MM-DD>.  The default is yesterday in UTC.
+
 =item C<sendmail>
 
 The sendmail program.  Default C</usr/sbin/sendmail>.
@@ -1777,6 +1903,123 @@ changing the database.  Pending and failed reports are not retried in a dry
 run.
 
 =back
+
+=head3 RETURNS
+
+A hash reference of four array references:
+
+=over 4
+
+=item C<sent>
+
+Each item has C<domain>, C<report_id> and C<recipients>.  A new report also
+has C<message_count>.  A retried report has C<retried> set to 1.
+
+=item C<failed>
+
+Each item has C<domain> and C<error>, and C<report_id> if a report was built.
+A domain whose external address could not be checked has none; run its date
+again once DNS works.
+
+=item C<skipped>
+
+Each item has C<domain> and C<reason>.  The reason is one of
+C<no mailto rua in DMARC record>, C<external rua address not authorized> or
+C<report size exceeds all rua size limits>.
+
+=item C<previews>
+
+The reports of a dry run.  Each has C<domain>, C<report_id>, C<recipients>,
+C<filename>, C<message_count> and the XML text in C<xml>.
+
+=back
+
+=head3 SIDE EFFECTS
+
+Unless C<dry_run> is set: takes an exclusive lock on C<db.send.lock> (not for
+C<:memory:>), runs C<sendmail> once for each recipient, and records reports and
+their status.  A retry is sent only to recipients not already reached.  Makes
+DNS queries for external reporting addresses, also in a dry run.
+
+=head3 EXAMPLE
+
+	my $result = $reporter->send_reports(
+		org_name => 'Example Receiver',
+		email => 'dmarc@receiver.example',
+		date => '2026-12-28',
+	);
+	warn "$_->{domain}: $_->{error}\n" foreach @{$result->{failed}};
+
+=head3 API SPECIFICATION
+
+=head4 Input
+
+	{
+		org_name => { type => 'string', min => 1 },
+		email => { type => 'string', min => 3 },
+		from => { type => 'string', min => 3, optional => 1 },
+		date => { type => 'string', matches => qr/\A\d{4}-\d\d-\d\d\z/, optional => 1 },
+		sendmail => { type => 'string', min => 1, optional => 1 },
+		dry_run => { type => 'boolean', optional => 1 },
+	}
+
+=head4 Output
+
+	{ type => 'hashref' }
+
+=head3 MESSAGES
+
+These are thrown:
+
+	Message                             Meaning                 Resolution
+	NAME is required                    org_name, email, from   Pass a value
+	                                    or sendmail is empty
+	NAME contains a control character   The same four           Remove it
+	email is not a valid address: X     Bad contact address     Correct it
+	from is not a valid address: X      Bad sender address      Correct it
+	date must be YYYY-MM-DD: X          Wrong format            Correct it
+	Invalid date: X                     No such day             Correct it
+	Cannot open lock file PATH: REASON  db.send.lock unusable   Check permissions
+	Cannot lock PATH: REASON            Lock refused            Check the filesystem
+	Cannot compress report: REASON      gzip failed             Check memory
+	Cannot store report                 A failure with no       Check the database
+	                                    description
+
+These are returned as the C<error> of a C<failed> item:
+
+	Error                                   Meaning               Resolution
+	Report has no ID                        Damaged report row    Remove the row
+	Report has no content                   Damaged report row    Remove the row
+	Report has no recipients                Damaged report row    Remove the row
+	Invalid recipient: X                    Damaged report row    Remove the row
+	Report has an invalid header value      Damaged report row    Remove the row
+	Cannot run PATH: REASON                 sendmail not started  Check sendmail
+	sendmail failed                         sendmail was killed   Check mail logs
+	sendmail failed with status N           sendmail refused it   Check mail logs
+	DNS lookup of NAME failed: REASON; run again with date D
+	                                        Temporary DNS error   Run that date again
+
+Errors from L<DBI> are passed on.
+
+=head3 FORMAL SPECIFICATION
+
+	Send ≙ [ ΔDatabase; date? : DATE; dry? : 𝔹; result! : Result |
+		let U == { m : messages | day(m) = date? ∧ m ∉ ⋃ ran covered } •
+			(dry? ⇒ reports' = reports ∧ result!.sent = ⟨⟩) ∧
+			(∀ d : policy⦇U⦈ • d ∈ domains(result!.sent ⁀ result!.failed
+				⁀ result!.skipped ⁀ result!.previews)) ]
+
+=head3 PSEUDOCODE
+
+	check the arguments
+	unless dry run: lock, then retry each pending or failed report
+	for each policy domain with unreported messages that day
+		keep the rua addresses that may receive its reports
+		if DNS could not say, list it as failed and record nothing
+		else if no address is left, skip it
+		else build the report and drop addresses whose limit is too small
+		if none is left, skip it
+		else if dry run, preview it, else store it and send it
 
 =head1 DATABASE
 

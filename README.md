@@ -431,76 +431,212 @@ processes mail with a DMARC record.
 
 ## Methods
 
+Every method leaves `$_`, `$!`, `$?` and any running `alarm` as it found
+them, and leaves `$@` alone unless it dies.
+
 ### New
 
-```perl
-    my $reporter = Mail::DMARC::Reporter->new(db => $path);
-```
+Opens or creates the database.
 
-Opens or creates the SQLite database at `$path`, creates the tables if they
-do not exist, and returns the object.  `db` is required and must not contain a
-semicolon.  `:memory:` is accepted for a temporary database.
+#### Purpose
+
+Make an object that imports history and sends reports.
+
+#### Arguments
+
+`db` is the SQLite database file.  It is required and must not contain a
+semicolon.  `:memory:` gives a temporary database.
 
 `resolver` is optional.  It is the object used for DNS queries, by default a
 new [Net::DNS::Resolver](https://metacpan.org/pod/Net%3A%3ADNS%3A%3AResolver).  It must have the `send` and `errorstring` methods.
 
-### Import\_History
+#### Returns
+
+A `Mail::DMARC::Reporter` object.
+
+#### Side Effects
+
+Creates the database file and any missing tables and columns.
+
+#### Example
 
 ```perl
-    my $count = $reporter->import_history($path);
+    my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
 ```
 
-Reads new records from the OpenDMARC history file at `$path` and stores them.
-Returns the number of message records imported.  It croaks if `$path` cannot
-be read or is a directory.  Unknown history keys are
-ignored.  Records without a valid `From:` domain, source address, receipt
-time or job identifier are ignored.  The file is read under a shared lock.
+#### Api Specification
+
+##### Input
+
+```perl
+    {
+            db => { type => 'string', min => 1 },
+            resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
+    }
+```
+
+##### Output
+
+```perl
+    { type => 'object', isa => 'Mail::DMARC::Reporter' }
+```
+
+#### Messages
+
+```
+    Message                          Meaning                  Resolution
+    db is required                   No db was given          Pass db
+    db must not contain a semicolon  DBI would split it       Rename the file
+```
+
+Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
+
+#### Formal Specification
+
+```
+    New ≙ [ db? : PATH; self! : Reporter |
+            db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
+```
+
+### Import\_History
+
+Reads new records from an OpenDMARC history file.
+
+#### Purpose
+
+Store each message once.
+
+#### Arguments
+
+The path of the history file, as the only argument.
+
+#### Returns
+
+The number of message records imported, which may be 0.  Unknown history keys
+are ignored.  Records without a valid `From:` domain, source address, receipt
+time or job identifier are ignored.  A record still being written is left for
+the next call.
+
+#### Side Effects
+
+Takes a shared lock on the history file and, unless the database is in memory,
+an exclusive lock on `db.import.lock`.  Stores the messages and the position
+reached.  On any error nothing is stored.
+
+#### Example
+
+```perl
+    my $count = $reporter->import_history('/var/spool/opendmarc/history.dat');
+    print "Imported $count\n";
+```
+
+#### Api Specification
+
+##### Input
+
+```perl
+    { path => { type => 'string', min => 1 } }
+```
+
+##### Output
+
+```perl
+    { type => 'integer', min => 0 }
+```
+
+#### Messages
+
+```
+    Message                     Meaning                        Resolution
+    history path is required    No path was given              Pass the path
+    Cannot open PATH: REASON    Unreadable, or a directory     Check the path
+    Cannot lock PATH: REASON    A lock was refused             Check the filesystem
+    Cannot open lock file PATH: REASON
+                                db.import.lock is unusable     Check permissions
+    Cannot seek PATH: REASON    Not a seekable file            Use a regular file
+    Cannot read PATH: REASON    Reading back failed            Check the file
+    Cannot import history       A failure with no description  Check the database
+```
+
+Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
+
+#### Formal Specification
+
+```
+    Import ≙ [ ΔDatabase; path? : PATH; count! : ℕ |
+            let new == complete(unread(path?)) •
+                    messages' = messages ⁀ valid(new) ∧ count! = #(valid(new)) ]
+```
 
 ### Pending\_Reports
 
+Lists reports that have not been delivered.
+
+#### Purpose
+
+Show what the next run will retry.
+
+#### Arguments
+
+None.
+
+#### Returns
+
+A list of hash references, one for each report with status `pending` or
+`failed`, oldest first.  Each has the columns of the `reports` table.  In
+scalar context it returns the number of them.
+
+#### Side Effects
+
+None.
+
+#### Example
+
 ```perl
-    my @reports = $reporter->pending_reports();
+    foreach my $report ($reporter->pending_reports()) {
+            print "$report->{domain}: $report->{status}\n";
+    }
 ```
 
-Returns the rows for reports with status `pending` or `failed`, oldest
-first.  Each row is a hash reference with the columns of the `reports` table.
+#### Api Specification
+
+##### Input
+
+```
+    {}
+```
+
+##### Output
+
+```perl
+    { type => 'arrayref', element_type => 'hashref' }
+```
+
+The schema describes the returned list collected into an array.
+
+#### Messages
+
+None of its own.  Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
+
+#### Formal Specification
+
+```
+    Pending ≙ [ ΞDatabase; rows! : seq Report |
+            ran rows! = { r : reports | r.status ∈ {pending, failed} } ∧
+            ∀ i, j : dom rows! | i < j • (rows! i).id < (rows! j).id ]
+```
 
 ### Send\_Reports
 
-```perl
-    my $result = $reporter->send_reports(%args);
-```
+Retries undelivered reports, then builds and sends reports for one UTC day.
 
-Retries pending and failed reports, then builds and sends reports for the
-selected UTC day.  Returns a hash reference with these keys:
+#### Purpose
 
-- `sent`
+Deliver each message's result to its domain owner once.
 
-    Reports sent in this run, including retried reports.  Each item has `domain`,
-    `report_id` and `recipients`, and `message_count` for a new report.
+#### Arguments
 
-- `failed`
-
-    Reports that could not be sent.  Each item has `domain`, `report_id` and
-    `error`.  A domain whose external address could not be checked has no
-    `report_id`; run its date again once DNS works.
-
-- `skipped`
-
-    Domains with messages in the day but no usable `mailto:` reporting address,
-    no authorized one, or no reporting address whose size limit accepts the report.  Each item has
-    `domain` and `reason`.
-
-- `previews`
-
-    Reports generated by a dry run.  Each item has the report fields and the XML
-    in `xml`.  A dry run sends nothing and writes nothing to the database.
-
-The arguments are:
-
-- `date`
-
-    The UTC day to report, as `YYYY-MM-DD`.  The default is yesterday in UTC.
+A list of name and value pairs:
 
 - `org_name`
 
@@ -516,6 +652,10 @@ The arguments are:
     The envelope sender and `From:` address of the report email.  Defaults to
     `email`.  Must be a valid email address.
 
+- `date`
+
+    The UTC day to report, as `YYYY-MM-DD`.  The default is yesterday in UTC.
+
 - `sendmail`
 
     The sendmail program.  Default `/usr/sbin/sendmail`.
@@ -525,6 +665,133 @@ The arguments are:
     If true, build the reports and return them in `previews` without sending or
     changing the database.  Pending and failed reports are not retried in a dry
     run.
+
+#### Returns
+
+A hash reference of four array references:
+
+- `sent`
+
+    Each item has `domain`, `report_id` and `recipients`.  A new report also
+    has `message_count`.  A retried report has `retried` set to 1.
+
+- `failed`
+
+    Each item has `domain` and `error`, and `report_id` if a report was built.
+    A domain whose external address could not be checked has none; run its date
+    again once DNS works.
+
+- `skipped`
+
+    Each item has `domain` and `reason`.  The reason is one of
+    `no mailto rua in DMARC record`, `external rua address not authorized` or
+    `report size exceeds all rua size limits`.
+
+- `previews`
+
+    The reports of a dry run.  Each has `domain`, `report_id`, `recipients`,
+    `filename`, `message_count` and the XML text in `xml`.
+
+#### Side Effects
+
+Unless `dry_run` is set: takes an exclusive lock on `db.send.lock` (not for
+`:memory:`), runs `sendmail` once for each recipient, and records reports and
+their status.  A retry is sent only to recipients not already reached.  Makes
+DNS queries for external reporting addresses, also in a dry run.
+
+#### Example
+
+```perl
+    my $result = $reporter->send_reports(
+            org_name => 'Example Receiver',
+            email => 'dmarc@receiver.example',
+            date => '2026-12-28',
+    );
+    warn "$_->{domain}: $_->{error}\n" foreach @{$result->{failed}};
+```
+
+#### Api Specification
+
+##### Input
+
+```perl
+    {
+            org_name => { type => 'string', min => 1 },
+            email => { type => 'string', min => 3 },
+            from => { type => 'string', min => 3, optional => 1 },
+            date => { type => 'string', matches => qr/\A\d{4}-\d\d-\d\d\z/, optional => 1 },
+            sendmail => { type => 'string', min => 1, optional => 1 },
+            dry_run => { type => 'boolean', optional => 1 },
+    }
+```
+
+##### Output
+
+```perl
+    { type => 'hashref' }
+```
+
+#### Messages
+
+These are thrown:
+
+```
+    Message                             Meaning                 Resolution
+    NAME is required                    org_name, email, from   Pass a value
+                                        or sendmail is empty
+    NAME contains a control character   The same four           Remove it
+    email is not a valid address: X     Bad contact address     Correct it
+    from is not a valid address: X      Bad sender address      Correct it
+    date must be YYYY-MM-DD: X          Wrong format            Correct it
+    Invalid date: X                     No such day             Correct it
+    Cannot open lock file PATH: REASON  db.send.lock unusable   Check permissions
+    Cannot lock PATH: REASON            Lock refused            Check the filesystem
+    Cannot compress report: REASON      gzip failed             Check memory
+    Cannot store report                 A failure with no       Check the database
+                                        description
+```
+
+These are returned as the `error` of a `failed` item:
+
+```
+    Error                                   Meaning               Resolution
+    Report has no ID                        Damaged report row    Remove the row
+    Report has no content                   Damaged report row    Remove the row
+    Report has no recipients                Damaged report row    Remove the row
+    Invalid recipient: X                    Damaged report row    Remove the row
+    Report has an invalid header value      Damaged report row    Remove the row
+    Cannot run PATH: REASON                 sendmail not started  Check sendmail
+    sendmail failed                         sendmail was killed   Check mail logs
+    sendmail failed with status N           sendmail refused it   Check mail logs
+    DNS lookup of NAME failed: REASON; run again with date D
+                                            Temporary DNS error   Run that date again
+```
+
+Errors from [DBI](https://metacpan.org/pod/DBI) are passed on.
+
+#### Formal Specification
+
+```
+    Send ≙ [ ΔDatabase; date? : DATE; dry? : 𝔹; result! : Result |
+            let U == { m : messages | day(m) = date? ∧ m ∉ ⋃ ran covered } •
+                    (dry? ⇒ reports' = reports ∧ result!.sent = ⟨⟩) ∧
+                    (∀ d : policy⦇U⦈ • d ∈ domains(result!.sent ⁀ result!.failed
+                            ⁀ result!.skipped ⁀ result!.previews)) ]
+```
+
+#### Pseudocode
+
+```
+    check the arguments
+    unless dry run: lock, then retry each pending or failed report
+    for each policy domain with unreported messages that day
+            keep the rua addresses that may receive its reports
+            if DNS could not say, list it as failed and record nothing
+            else if no address is left, skip it
+            else build the report and drop addresses whose limit is too small
+            if none is left, skip it
+            else if dry run, preview it, else store it and send it
+```
 
 ## Database
 
