@@ -1,6 +1,6 @@
 Revision history for Mail-DMARC-Reporter
 
-0.001.1
+0.001.1	Wed Dec 30 12:45:19 PM EST 2026
 	[ Security ]
 	- Refuse addresses whose local part has characters such as ":" or ";",
 	  which a mail program could read as two recipients.  A waiting report
