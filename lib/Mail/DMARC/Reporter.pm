@@ -722,8 +722,9 @@ are ignored.  Records without a valid C<From:> domain, source address, receipt
 time or job identifier are ignored.  An IPv4 source address must have all four
 parts.  A number longer than 18 digits is ignored, and a record whose receipt
 time is such a number is not imported.  A line longer than 65536 bytes is
-ignored, as are C<dkim> or C<rua> lines after the first 100 of a message.  A record still being written is left for
-the next call.
+ignored, as are C<dkim> or C<rua> lines after the first 100 of a message.  A
+record still being written is left for the next call.  The null device, such
+as F</dev/null>, is treated as an empty file.
 
 =head3 SIDE EFFECTS
 
@@ -774,6 +775,9 @@ sub import_history
 
 	croak 'history path is required' unless(defined($path) && length($path));
 
+	# The null device holds nothing, and Windows cannot seek on it
+	return 0 if($path eq File::Spec->devnull());
+
 	# A directory reads as empty on Unix, hiding the mistake, and cannot be
 	# opened on Windows, so report it the same way everywhere
 	if(-d $path) {
@@ -781,9 +785,8 @@ sub import_history
 		croak "Cannot open $path: $!";
 	}
 	# Reading a device such as /dev/urandom, or opening a pipe that nothing
-	# writes to, would never return.  The null device is harmless.
-	croak "Cannot open $path: not a regular file"
-		if(-e $path && !-f _ && $path ne File::Spec->devnull());
+	# writes to, would never return
+	croak "Cannot open $path: not a regular file" if(-e $path && !-f _);
 	# Offsets are saved in bytes, so lines must not be translated: with
 	# CRLF conversion, as on Windows, tell() and read() would disagree
 	open(my $fh, '<:raw', $path) or croak "Cannot open $path: $!";

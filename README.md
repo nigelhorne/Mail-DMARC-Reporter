@@ -451,8 +451,9 @@ are ignored.  Records without a valid `From:` domain, source address, receipt
 time or job identifier are ignored.  An IPv4 source address must have all four
 parts.  A number longer than 18 digits is ignored, and a record whose receipt
 time is such a number is not imported.  A line longer than 65536 bytes is
-ignored, as are `dkim` or `rua` lines after the first 100 of a message.  A record still being written is left for
-the next call.
+ignored, as are `dkim` or `rua` lines after the first 100 of a message.  A
+record still being written is left for the next call.  The null device, such
+as `/dev/null`, is treated as an empty file.
 
 #### Side Effects
 
