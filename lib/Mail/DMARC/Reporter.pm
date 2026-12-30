@@ -151,15 +151,22 @@ has status C<sent>.
 
 =head1 INSTALLATION
 
-These instructions are for Amazon Linux 2 with Sendmail and the system Perl
-5.16.3 on C<mail.example.com>.  Run them as a user with C<sudo> access.
-Change the reporting organization name, email address and sender address if
-your values differ.
+The commands below are an example for Sendmail on Amazon Linux 2 with the
+system Perl 5.16.3.  They use C<mail.example.com> as the mail server host name,
+C<example.com> as the reporting domain, C</var/spool/opendmarc/history.dat> as
+the history file and C</var/lib/dmarc-reporter/dmarc.sqlite> as the database.
+Replace these names and paths with your own.  Use the package manager, service
+manager, Sendmail configuration path and Perl installation that fit your
+system.  The module itself only needs the OpenDMARC history file, a SQLite
+database and a C<sendmail> binary; it does not depend on these example paths.
+Run the commands as a user with C<sudo> access.
 
-=head2 Install OpenDMARC 1.4.1.1
+=head2 Install OpenDMARC
 
-Install the build tools, then build and install OpenDMARC from the 1.4.1.1
-release tag:
+Use the OpenDMARC package from your distribution when it includes SPF support
+and writes a history file.  Otherwise, build OpenDMARC from source.  The
+example below builds the 1.4.1.1 release tag on Amazon Linux 2.  Install the
+build tools, then build and install OpenDMARC:
 
 	sudo yum install -y gcc make autoconf automake libtool pkgconfig \
 	    sendmail-devel sendmail-cf curl tar
@@ -182,29 +189,34 @@ release tag:
 	/usr/sbin/opendmarc -V
 
 The release tag is C<rel-opendmarc-1-4-1-1>.  The C<-V> output may show
-C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.
+C<v1.4.1>; this tag is still the 1.4.1.1 merge-fix release.  If your
+distribution already provides OpenDMARC with SPF support and a history file,
+you can use that package instead and keep its configuration and service paths.
 
 =head2 Install the Perl dependencies
 
-C<mail.example.com> uses the Amazon Linux 2 system Perl 5.16.3.  The
-C<perl-DBI> and C<perl-DBD-SQLite> RPMs are built for this Perl and are already
-installed on the host.
-
-Use the C<yum> packages when C<perl> is the system Perl from RPM and the
-package versions match that Perl.  Check this with:
+The module needs Perl 5.16 or later with C<DBI>, C<DBD::SQLite> and C<Net::DNS>.
+Install them for the same Perl that will run the cron jobs.  Check that Perl
+first:
 
 	perl -MConfig -e 'print "$^X $Config{version} $Config{archname}\n"'
+
+If your operating system provides matching packages for that Perl, install
+them with your package manager.  On Amazon Linux 2 with the system Perl RPM,
+the package names are C<perl-DBI>, C<perl-DBD-SQLite> and C<perl-Net-DNS>:
+
 	rpm -qf "$(command -v perl)"
-
-If the output shows C<perl-5.16.3> from an RPM, install or check the modules
-with:
-
 	sudo yum install -y perl-DBI perl-DBD-SQLite perl-Net-DNS
 	perl -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 
-Use C<cpanm> when C<perl> is not the system Perl RPM, or when it is a different
-Perl such as one installed from source or perlbrew.  A C<yum> module built for
-another Perl version will not load.  Install for that Perl with:
+On Debian or Ubuntu, the package names are usually C<libdbi-perl>,
+C<libdbd-sqlite3-perl> and C<libnet-dns-perl>.  Use the package names and
+package manager for your system.
+
+Use C<cpanm> when C<perl> is not the system Perl RPM, when the package manager
+has no modules for that Perl, or when it is a different Perl such as one
+installed from source or perlbrew.  A module built for another Perl version
+will not load.  Install for that Perl with:
 
 	PERL=/path/to/perl
 	$PERL -MConfig -e 'print "perl=$^X version=$Config{version} script_dir=$Config{installscript}\n"'
@@ -217,8 +229,9 @@ C<cpanm> and C<make install>.
 
 =head2 Configure OpenDMARC
 
-Create the OpenDMARC user, directories, history file, configuration file and
-systemd service:
+If C</etc/opendmarc.conf> already exists, back it up first.  Create the
+OpenDMARC user, directories, history file, configuration file and systemd
+service:
 
 	getent group opendmarc >/dev/null || sudo groupadd -r opendmarc
 	getent passwd opendmarc >/dev/null || sudo useradd -r -g opendmarc \
@@ -266,14 +279,29 @@ systemd service:
 	sudo systemctl enable --now opendmarc
 	sudo systemctl status opendmarc --no-pager
 
+C<AuthservID> must be the same value that OpenDKIM uses, or a value that
+OpenDMARC trusts.  The example uses C<mail.example.com>.  If you change
+C<HistoryFile> or C<Socket>, use the same values in the reporter commands and
+Sendmail filter below.  If your system does not use systemd, start OpenDMARC
+with its own service manager.
+
 =head2 Install OpenDKIM
 
-OpenDMARC needs a DKIM filter to supply DKIM results.  Install OpenDKIM for
-verification only.  Try the EPEL package first:
+OpenDMARC needs a DKIM filter to supply DKIM results.  OpenDKIM verifies
+incoming signatures.  It does not need to sign outgoing mail for this module,
+but you can keep your signing configuration if you already use OpenDKIM.
+
+Install OpenDKIM with the package manager for your system.  For example, on
+Amazon Linux 2 or another system with EPEL:
 
 	sudo yum install -y opendkim
 
-If the package is not available, build OpenDKIM 2.10.3 from source:
+On Debian or Ubuntu, use C<apt-get>:
+
+	sudo apt-get install -y opendkim
+
+If your system has no suitable package, build OpenDKIM from source.  The
+example below builds version 2.10.3 on Amazon Linux 2:
 
 	sudo yum install -y gcc make autoconf automake libtool pkgconfig openssl-devel sendmail-devel curl tar
 	sudo yum install -y libbsd-devel || sudo yum install -y \
@@ -300,7 +328,12 @@ If the package is not available, build OpenDKIM 2.10.3 from source:
 	sudo ldconfig
 	/usr/sbin/opendkim -V
 
-Create the OpenDKIM user, configuration and systemd service:
+If your package provides a service unit or configuration file, use its paths
+and service.  The commands below create an example configuration in
+C</etc/opendkim.conf> and a systemd service.  Back up an existing
+C</etc/opendkim.conf> and merge these verification settings into it if you
+already sign outgoing mail.  Change C<AuthservID>, C<Socket>, user names and
+paths to match your server.
 
 	getent group opendkim >/dev/null || sudo groupadd -r opendkim
 	getent passwd opendkim >/dev/null || sudo useradd -r -g opendkim \
@@ -309,6 +342,9 @@ Create the OpenDKIM user, configuration and systemd service:
 
 	sudo install -d -m 0750 -o opendkim -g opendkim /var/spool/opendkim
 	sudo install -d -m 0755 -o root -g opendkim /etc/opendkim
+	if [ -f /etc/opendkim.conf ]; then
+	    sudo cp -a /etc/opendkim.conf "/etc/opendkim.conf.bak.$(date +%F-%H%M%S)"
+	fi
 
 	sudo tee /etc/opendkim/TrustedHosts >/dev/null <<'EOF'
 	127.0.0.1
@@ -327,7 +363,6 @@ Create the OpenDKIM user, configuration and systemd service:
 	Canonicalization relaxed/simple
 	AuthservID mail.example.com
 	AlwaysAddARHeader yes
-	AddAllSignatureResults yes
 	InternalHosts /etc/opendkim/TrustedHosts
 	EOF
 	sudo chown root:opendkim /etc/opendkim.conf
@@ -347,31 +382,72 @@ Create the OpenDKIM user, configuration and systemd service:
 	WantedBy=multi-user.target
 	EOF
 
-	sudo sed -i 's/^AuthservID .*/AuthservID mail.example.com/' /etc/opendmarc.conf
+	sudo cp -a /etc/opendmarc.conf "/etc/opendmarc.conf.bak.$(date +%F-%H%M%S)"
+	sudo grep -nE '^AuthservID' /etc/opendmarc.conf || true
+	sudo sed -i '/^AuthservID[[:space:]]/d' /etc/opendmarc.conf
+	echo 'AuthservID mail.example.com' | sudo tee -a /etc/opendmarc.conf >/dev/null
+	sudo grep -nE '^AuthservID' /etc/opendmarc.conf
 	sudo systemctl daemon-reload
 	sudo systemctl enable --now opendkim
 	sudo systemctl restart opendmarc
 	sudo systemctl status opendkim --no-pager
 	sudo ss -lntp | grep -E ':8891|:8893'
 
+Use C<sudo> for the C<grep> commands because C</etc/opendmarc.conf> may be
+readable only by root.  The commands delete all existing C<AuthservID> lines
+and append one line, so the final C<grep> shows a single C<AuthservID> setting.
+This avoids duplicate lines when OpenDMARC already has an C<AuthservID> value.
+
+OpenDKIM 2.11.0 rejects C<AddAllSignatureResults> as an unrecognized parameter.
+Do not add it unless your installed version documents it.  If OpenDKIM exits
+with status 78, read the error in the service log.  For example:
+
+	sudo journalctl -u opendkim -n 40 -l --no-pager
+
+Wait until OpenDKIM is active and listening on its socket before you add it to
+Sendmail.  If you use a local socket instead of C<inet:8891@localhost>, use the
+same socket in Sendmail and check for that socket instead of port 8891.  Do not
+add OpenDKIM to Sendmail while it is stopped, because Sendmail cannot connect to
+the milter.
+
 =head2 Add OpenDKIM and OpenDMARC to Sendmail
 
-Back up C<sendmail.mc>, add the OpenDKIM milter before OpenDMARC, add the
-OpenDMARC milter before the first C<MAILER> line, rebuild C<sendmail.cf> and
-restart Sendmail:
+Back up C<sendmail.mc>.  Add the OpenDKIM milter before OpenDMARC, and add the
+OpenDMARC milter before the first C<MAILER> line if it is not already there.
+Then rebuild C<sendmail.cf> and restart Sendmail.  Use your system's Sendmail
+configuration path if it is not C</etc/mail>.  The commands below are an example
+for Sendmail on Amazon Linux 2:
 
 	sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
 	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendkim/) { if (/^INPUT_MAIL_FILTER\(.opendmarc/m) { s/^INPUT_MAIL_FILTER\(.opendmarc/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nINPUT_MAIL_FILTER(\x60opendmarc/m } else { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendkim\x27, \x60S=inet:8891\@localhost\x27)dnl\nMAILER(/m } }' /etc/mail/sendmail.mc
 	sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
 	grep -n -E 'INPUT_MAIL_FILTER.*(opendkim|opendmarc)' /etc/mail/sendmail.mc
 	sudo make -C /etc/mail
+	grep -iE 'opendkim|opendmarc' /etc/mail/sendmail.cf
 	sudo systemctl restart sendmail
 	sudo systemctl status sendmail --no-pager
 
 The OpenDKIM line must come before the OpenDMARC line.  OpenDKIM supplies
-DKIM results through the C<Authentication-Results> header.
+DKIM results through the C<Authentication-Results> header.  Use the same
+socket in the C<INPUT_MAIL_FILTER> line as in OpenDKIM's C<Socket> setting.  If
+your system rebuilds Sendmail with a different command, use that command instead
+of C<make -C /etc/mail>.
 
 =head2 Check DKIM results
+
+OpenDKIM adds an C<Authentication-Results> header before OpenDMARC reads it.
+A signed message from an external sender should show a result such as
+C<dkim=pass> in the mail log or in the received message header.  For example:
+
+	grep -E 'Authentication-Results' /var/log/maillog | tail -20
+
+The log path depends on your system.  Some OpenDKIM packages log only the
+header insertion; the message header is also a useful place to check.
+
+C<dkim=none> means OpenDKIM ran but found no signature.  OpenDMARC normally
+stores no signature row for that message.  Only messages that arrive after
+OpenDKIM starts and have a DKIM signature produce rows in C<signatures>.
+Messages imported before OpenDKIM was configured keep their old results.
 
 After new external mail arrives, run the importer and check the DKIM results
 stored in SQLite:
@@ -390,26 +466,32 @@ stored in SQLite:
 	}
 	'
 
-If C<signatures> is 0, or every result is C<none>, OpenDMARC is not receiving
-DKIM results.  Check that OpenDKIM is running, that it listens on port 8891,
-and that its Sendmail filter line comes before OpenDMARC.  Only new messages
-get DKIM results; messages imported earlier stay unchanged.
+A result of C<pass> (code 0) means DKIM verification succeeded.  If
+C<signatures> is 0, or every stored result is C<none>, OpenDMARC has not stored
+a DKIM result yet.  Check that a new signed message arrived after OpenDKIM was
+started, that OpenDKIM is active and listening on its socket, and that its
+Sendmail filter line comes before OpenDMARC.  Check the OpenDKIM and OpenDMARC
+logs and the C<Authentication-Results> header.  If the header says
+C<dkim=none>, the test message had no DKIM signature; send a fresh message from
+an external provider that signs its mail, such as Gmail.
 
 =head2 Deploy Mail-DMARC-Reporter
 
-On your workstation, build the distribution archive and copy it to the mail
-host:
+Build the distribution archive on your workstation and copy it to the mail
+host.  Replace C<user>, C<mail.example.com>, the archive name and the version
+if they differ.
 
 	cd /path/to/Mail-DMARC-Reporter
 	perl Makefile.PL
 	make dist
 	scp Mail-DMARC-Reporter-0.001.tar.gz user@mail.example.com:/tmp/
 
-Replace C<user> with your SSH user if it is different.
-
-On C<mail.example.com>, install it for the system Perl 5.16.3:
+On the mail host, install it with the Perl that will run the cron jobs.  The
+example uses the system Perl 5.16.3 on Amazon Linux 2.  Set C<PERL> to the full
+path of the Perl that has the modules from the dependency step:
 
 	PERL=$(command -v perl)
+	# or, for example: PERL=/opt/perl/bin/perl
 	cd /tmp
 	tar xzf Mail-DMARC-Reporter-0.001.tar.gz
 	cd Mail-DMARC-Reporter-0.001
@@ -423,11 +505,13 @@ On C<mail.example.com>, install it for the system Perl 5.16.3:
 	$PERL -MMail::DMARC::Reporter -e 'print "$Mail::DMARC::Reporter::VERSION\n"'
 
 Create the cron jobs and test the commands.  Change C<ORG_NAME>,
-C<DMARC_EMAIL> and C<DMARC_FROM> if your real values differ.  Use an address
-that exists and can receive mail for both addresses; this example uses
-C<dmarc@example.com>.
+C<DMARC_EMAIL>, C<DMARC_FROM>, C<HISTORY> and C<DB> if your values differ.
+Use an address that exists and can receive mail for both addresses; this
+example uses C<dmarc@example.com>.
 
 	BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
+	HISTORY=/var/spool/opendmarc/history.dat
+	DB=/var/lib/dmarc-reporter/dmarc.sqlite
 	ORG_NAME='Example Receiver'
 	DMARC_EMAIL='dmarc@example.com'
 	DMARC_FROM='dmarc-noreply@example.com'
@@ -436,24 +520,98 @@ C<dmarc@example.com>.
 	SHELL=/bin/sh
 	PATH=/usr/local/bin:/usr/bin:/bin
 	CRON_TZ=UTC
-	*/10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history /var/spool/opendmarc/history.dat --db /var/lib/dmarc-reporter/dmarc.sqlite
-	15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db /var/lib/dmarc-reporter/dmarc.sqlite --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
+	*/10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history $HISTORY --db $DB
+	15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db $DB --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
 	EOF
 	sudo chmod 0644 /etc/cron.d/dmarc-reporter
 
 	sudo $PERL $BIN_DIR/dmarc-import-history \
-	    --history /var/spool/opendmarc/history.dat \
-	    --db /var/lib/dmarc-reporter/dmarc.sqlite
+	    --history "$HISTORY" \
+	    --db "$DB"
 
 	sudo $PERL $BIN_DIR/dmarc-send-reports --dry-run \
-	    --db /var/lib/dmarc-reporter/dmarc.sqlite \
+	    --db "$DB" \
 	    --org-name "$ORG_NAME" \
 	    --email "$DMARC_EMAIL" \
 	    --from "$DMARC_FROM"
 
 The cron job imports history every 10 minutes.  It sends reports at 00:15 UTC
 for the previous UTC day.  The history file can be empty until OpenDMARC
-processes mail with a DMARC record.
+processes mail with a DMARC record.  The database path must be writable by the
+account that runs cron.  The cron file location and layout differ on some
+systems; use the cron configuration for your system.
+
+=head1 METHODS
+
+Every method leaves C<$_>, C<$!>, C<$?> and any running C<alarm> as it found
+them, and leaves C<$@> alone unless it dies.
+
+=head2 new
+
+Opens or creates the database.
+
+=head3 PURPOSE
+
+Make an object that imports history and sends reports.
+
+=head3 ARGUMENTS
+
+C<db> is the SQLite database file.  It is required, must be a string or an
+object that stringifies to one, and must not contain a semicolon.  C<:memory:> gives a temporary database.
+
+The arguments may be given as a list of names and values or as a hash
+reference, and C<db> may also be given by itself.
+
+C<resolver> is optional.  It is the object used for DNS queries, by default a
+new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
+
+Settings are also read through L<Object::Configure>, from configuration files
+(one may be named with C<config_file>) and from environment variables such as
+C<Mail__DMARC__Reporter__db>.  B<A setting found there replaces the argument
+given to C<new>.>  They are read only when at least one argument is given, if
+only an empty hash reference.
+
+=head3 RETURNS
+
+A C<Mail::DMARC::Reporter> object.
+
+=head3 SIDE EFFECTS
+
+Creates the database file and any missing tables and columns.
+
+=head3 EXAMPLE
+
+	my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
+	my $temporary = Mail::DMARC::Reporter->new(':memory:');
+
+=head3 API SPECIFICATION
+
+=head4 Input
+
+	{
+		db => { type => 'string', min => 1 },
+		resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
+	}
+
+=head4 Output
+
+	{ type => 'object', isa => 'Mail::DMARC::Reporter' }
+
+=head3 MESSAGES
+
+	Message                          Meaning                  Resolution
+	Usage: ...::new(db => $val)      No arguments at all      Pass db
+	db is required                   db is empty              Pass db
+	db must be a file name           db is a reference        Pass a string
+	db must not contain a semicolon  DBI would split it       Rename the file
+
+Errors from L<DBI> are passed on, as are those from L<Object::Configure>,
+such as for a C<config_file> that does not exist.
+
+=head3 FORMAL SPECIFICATION
+
+	New ≙ [ db? : PATH; self! : Reporter |
+		db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
 
 =cut
 
@@ -1722,78 +1880,6 @@ sub _int_value
 __END__
 
 =encoding utf-8
-
-=head1 METHODS
-
-Every method leaves C<$_>, C<$!>, C<$?> and any running C<alarm> as it found
-them, and leaves C<$@> alone unless it dies.
-
-=head2 new
-
-Opens or creates the database.
-
-=head3 PURPOSE
-
-Make an object that imports history and sends reports.
-
-=head3 ARGUMENTS
-
-C<db> is the SQLite database file.  It is required, must be a string or an
-object that stringifies to one, and must not contain a semicolon.  C<:memory:> gives a temporary database.
-
-The arguments may be given as a list of names and values or as a hash
-reference, and C<db> may also be given by itself.
-
-C<resolver> is optional.  It is the object used for DNS queries, by default a
-new L<Net::DNS::Resolver>.  It must have the C<send> and C<errorstring> methods.
-
-Settings are also read through L<Object::Configure>, from configuration files
-(one may be named with C<config_file>) and from environment variables such as
-C<Mail__DMARC__Reporter__db>.  B<A setting found there replaces the argument
-given to C<new>.>  They are read only when at least one argument is given, if
-only an empty hash reference.
-
-=head3 RETURNS
-
-A C<Mail::DMARC::Reporter> object.
-
-=head3 SIDE EFFECTS
-
-Creates the database file and any missing tables and columns.
-
-=head3 EXAMPLE
-
-	my $reporter = Mail::DMARC::Reporter->new(db => '/var/lib/dmarc-reporter/dmarc.sqlite');
-	my $temporary = Mail::DMARC::Reporter->new(':memory:');
-
-=head3 API SPECIFICATION
-
-=head4 Input
-
-	{
-		db => { type => 'string', min => 1 },
-		resolver => { type => 'object', can => [ 'send', 'errorstring' ], optional => 1 },
-	}
-
-=head4 Output
-
-	{ type => 'object', isa => 'Mail::DMARC::Reporter' }
-
-=head3 MESSAGES
-
-	Message                          Meaning                  Resolution
-	Usage: ...::new(db => $val)      No arguments at all      Pass db
-	db is required                   db is empty              Pass db
-	db must be a file name           db is a reference        Pass a string
-	db must not contain a semicolon  DBI would split it       Rename the file
-
-Errors from L<DBI> are passed on, as are those from L<Object::Configure>,
-such as for a C<config_file> that does not exist.
-
-=head3 FORMAL SPECIFICATION
-
-	New ≙ [ db? : PATH; self! : Reporter |
-		db? ≠ ⟨⟩ ∧ ';' ∉ ran db? ∧ self!.db = db? ∧ tables ⊆ schema(db?) ]
 
 =head2 import_history
 

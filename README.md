@@ -99,15 +99,22 @@ has status `sent`.
 
 ## Installation
 
-These instructions are for Amazon Linux 2 with Sendmail and the system Perl
-5.16.3 on `mail.example.com`.  Run them as a user with `sudo` access.
-Change the reporting organization name, email address and sender address if
-your values differ.
+The commands below are an example for Sendmail on Amazon Linux 2 with the
+system Perl 5.16.3.  They use `mail.example.com` as the mail server host name,
+`example.com` as the reporting domain, `/var/spool/opendmarc/history.dat` as
+the history file and `/var/lib/dmarc-reporter/dmarc.sqlite` as the database.
+Replace these names and paths with your own.  Use the package manager, service
+manager, Sendmail configuration path and Perl installation that fit your
+system.  The module itself only needs the OpenDMARC history file, a SQLite
+database and a `sendmail` binary; it does not depend on these example paths.
+Run the commands as a user with `sudo` access.
 
-### Install OpenDMARC 1.4.1.1
+### Install OpenDMARC
 
-Install the build tools, then build and install OpenDMARC from the 1.4.1.1
-release tag:
+Use the OpenDMARC package from your distribution when it includes SPF support
+and writes a history file.  Otherwise, build OpenDMARC from source.  The
+example below builds the 1.4.1.1 release tag on Amazon Linux 2.  Install the
+build tools, then build and install OpenDMARC:
 
 ```
     sudo yum install -y gcc make autoconf automake libtool pkgconfig \
@@ -132,33 +139,38 @@ release tag:
 ```
 
 The release tag is `rel-opendmarc-1-4-1-1`.  The `-V` output may show
-`v1.4.1`; this tag is still the 1.4.1.1 merge-fix release.
+`v1.4.1`; this tag is still the 1.4.1.1 merge-fix release.  If your
+distribution already provides OpenDMARC with SPF support and a history file,
+you can use that package instead and keep its configuration and service paths.
 
 ### Install the Perl Dependencies
 
-`mail.example.com` uses the Amazon Linux 2 system Perl 5.16.3.  The
-`perl-DBI` and `perl-DBD-SQLite` RPMs are built for this Perl and are already
-installed on the host.
-
-Use the `yum` packages when `perl` is the system Perl from RPM and the
-package versions match that Perl.  Check this with:
+The module needs Perl 5.16 or later with `DBI`, `DBD::SQLite` and `Net::DNS`.
+Install them for the same Perl that will run the cron jobs.  Check that Perl
+first:
 
 ```
     perl -MConfig -e 'print "$^X $Config{version} $Config{archname}\n"'
+```
+
+If your operating system provides matching packages for that Perl, install
+them with your package manager.  On Amazon Linux 2 with the system Perl RPM,
+the package names are `perl-DBI`, `perl-DBD-SQLite` and `perl-Net-DNS`:
+
+```
     rpm -qf "$(command -v perl)"
-```
-
-If the output shows `perl-5.16.3` from an RPM, install or check the modules
-with:
-
-```
     sudo yum install -y perl-DBI perl-DBD-SQLite perl-Net-DNS
     perl -MDBI -MDBD::SQLite -MNet::DNS -e 'print "DBI $DBI::VERSION, DBD::SQLite $DBD::SQLite::VERSION\n"'
 ```
 
-Use `cpanm` when `perl` is not the system Perl RPM, or when it is a different
-Perl such as one installed from source or perlbrew.  A `yum` module built for
-another Perl version will not load.  Install for that Perl with:
+On Debian or Ubuntu, the package names are usually `libdbi-perl`,
+`libdbd-sqlite3-perl` and `libnet-dns-perl`.  Use the package names and
+package manager for your system.
+
+Use `cpanm` when `perl` is not the system Perl RPM, when the package manager
+has no modules for that Perl, or when it is a different Perl such as one
+installed from source or perlbrew.  A module built for another Perl version
+will not load.  Install for that Perl with:
 
 ```
     PERL=/path/to/perl
@@ -173,8 +185,9 @@ If `$PERL` is a perlbrew Perl owned by your login user, omit `sudo` for
 
 ### Configure OpenDMARC
 
-Create the OpenDMARC user, directories, history file, configuration file and
-systemd service:
+If `/etc/opendmarc.conf` already exists, back it up first.  Create the
+OpenDMARC user, directories, history file, configuration file and systemd
+service:
 
 ```
     getent group opendmarc >/dev/null || sudo groupadd -r opendmarc
@@ -224,16 +237,33 @@ systemd service:
     sudo systemctl status opendmarc --no-pager
 ```
 
+`AuthservID` must be the same value that OpenDKIM uses, or a value that
+OpenDMARC trusts.  The example uses `mail.example.com`.  If you change
+`HistoryFile` or `Socket`, use the same values in the reporter commands and
+Sendmail filter below.  If your system does not use systemd, start OpenDMARC
+with its own service manager.
+
 ### Install OpenDKIM
 
-OpenDMARC needs a DKIM filter to supply DKIM results.  Install OpenDKIM for
-verification only.  Try the EPEL package first:
+OpenDMARC needs a DKIM filter to supply DKIM results.  OpenDKIM verifies
+incoming signatures.  It does not need to sign outgoing mail for this module,
+but you can keep your signing configuration if you already use OpenDKIM.
+
+Install OpenDKIM with the package manager for your system.  For example, on
+Amazon Linux 2 or another system with EPEL:
 
 ```
     sudo yum install -y opendkim
 ```
 
-If the package is not available, build OpenDKIM 2.10.3 from source:
+On Debian or Ubuntu, use `apt-get`:
+
+```
+    sudo apt-get install -y opendkim
+```
+
+If your system has no suitable package, build OpenDKIM from source.  The
+example below builds version 2.10.3 on Amazon Linux 2:
 
 ```
     sudo yum install -y gcc make autoconf automake libtool pkgconfig openssl-devel sendmail-devel curl tar
@@ -262,7 +292,12 @@ If the package is not available, build OpenDKIM 2.10.3 from source:
     /usr/sbin/opendkim -V
 ```
 
-Create the OpenDKIM user, configuration and systemd service:
+If your package provides a service unit or configuration file, use its paths
+and service.  The commands below create an example configuration in
+`/etc/opendkim.conf` and a systemd service.  Back up an existing
+`/etc/opendkim.conf` and merge these verification settings into it if you
+already sign outgoing mail.  Change `AuthservID`, `Socket`, user names and
+paths to match your server.
 
 ```
     getent group opendkim >/dev/null || sudo groupadd -r opendkim
@@ -272,6 +307,9 @@ Create the OpenDKIM user, configuration and systemd service:
 
     sudo install -d -m 0750 -o opendkim -g opendkim /var/spool/opendkim
     sudo install -d -m 0755 -o root -g opendkim /etc/opendkim
+    if [ -f /etc/opendkim.conf ]; then
+        sudo cp -a /etc/opendkim.conf "/etc/opendkim.conf.bak.$(date +%F-%H%M%S)"
+    fi
 
     sudo tee /etc/opendkim/TrustedHosts >/dev/null <<'EOF'
     127.0.0.1
@@ -290,7 +328,6 @@ Create the OpenDKIM user, configuration and systemd service:
     Canonicalization relaxed/simple
     AuthservID mail.example.com
     AlwaysAddARHeader yes
-    AddAllSignatureResults yes
     InternalHosts /etc/opendkim/TrustedHosts
     EOF
     sudo chown root:opendkim /etc/opendkim.conf
@@ -310,7 +347,11 @@ Create the OpenDKIM user, configuration and systemd service:
     WantedBy=multi-user.target
     EOF
 
-    sudo sed -i 's/^AuthservID .*/AuthservID mail.example.com/' /etc/opendmarc.conf
+    sudo cp -a /etc/opendmarc.conf "/etc/opendmarc.conf.bak.$(date +%F-%H%M%S)"
+    sudo grep -nE '^AuthservID' /etc/opendmarc.conf || true
+    sudo sed -i '/^AuthservID[[:space:]]/d' /etc/opendmarc.conf
+    echo 'AuthservID mail.example.com' | sudo tee -a /etc/opendmarc.conf >/dev/null
+    sudo grep -nE '^AuthservID' /etc/opendmarc.conf
     sudo systemctl daemon-reload
     sudo systemctl enable --now opendkim
     sudo systemctl restart opendmarc
@@ -318,11 +359,32 @@ Create the OpenDKIM user, configuration and systemd service:
     sudo ss -lntp | grep -E ':8891|:8893'
 ```
 
+Use `sudo` for the `grep` commands because `/etc/opendmarc.conf` may be
+readable only by root.  The commands delete all existing `AuthservID` lines
+and append one line, so the final `grep` shows a single `AuthservID` setting.
+This avoids duplicate lines when OpenDMARC already has an `AuthservID` value.
+
+OpenDKIM 2.11.0 rejects `AddAllSignatureResults` as an unrecognized parameter.
+Do not add it unless your installed version documents it.  If OpenDKIM exits
+with status 78, read the error in the service log.  For example:
+
+```
+    sudo journalctl -u opendkim -n 40 -l --no-pager
+```
+
+Wait until OpenDKIM is active and listening on its socket before you add it to
+Sendmail.  If you use a local socket instead of `inet:8891@localhost`, use the
+same socket in Sendmail and check for that socket instead of port 8891.  Do not
+add OpenDKIM to Sendmail while it is stopped, because Sendmail cannot connect to
+the milter.
+
 ### Add OpenDKIM and OpenDMARC to Sendmail
 
-Back up `sendmail.mc`, add the OpenDKIM milter before OpenDMARC, add the
-OpenDMARC milter before the first `MAILER` line, rebuild `sendmail.cf` and
-restart Sendmail:
+Back up `sendmail.mc`.  Add the OpenDKIM milter before OpenDMARC, and add the
+OpenDMARC milter before the first `MAILER` line if it is not already there.
+Then rebuild `sendmail.cf` and restart Sendmail.  Use your system's Sendmail
+configuration path if it is not `/etc/mail`.  The commands below are an example
+for Sendmail on Amazon Linux 2:
 
 ```
     sudo cp -a /etc/mail/sendmail.mc "/etc/mail/sendmail.mc.bak.$(date +%F-%H%M%S)"
@@ -330,14 +392,34 @@ restart Sendmail:
     sudo perl -0777 -pi -e 'if (!/INPUT_MAIL_FILTER\(.opendmarc/) { s/^MAILER\(/INPUT_MAIL_FILTER(\x60opendmarc\x27, \x60S=inet:8893\@localhost\x27)dnl\nMAILER(/m }' /etc/mail/sendmail.mc
     grep -n -E 'INPUT_MAIL_FILTER.*(opendkim|opendmarc)' /etc/mail/sendmail.mc
     sudo make -C /etc/mail
+    grep -iE 'opendkim|opendmarc' /etc/mail/sendmail.cf
     sudo systemctl restart sendmail
     sudo systemctl status sendmail --no-pager
 ```
 
 The OpenDKIM line must come before the OpenDMARC line.  OpenDKIM supplies
-DKIM results through the `Authentication-Results` header.
+DKIM results through the `Authentication-Results` header.  Use the same
+socket in the `INPUT_MAIL_FILTER` line as in OpenDKIM's `Socket` setting.  If
+your system rebuilds Sendmail with a different command, use that command instead
+of `make -C /etc/mail`.
 
 ### Check DKIM Results
+
+OpenDKIM adds an `Authentication-Results` header before OpenDMARC reads it.
+A signed message from an external sender should show a result such as
+`dkim=pass` in the mail log or in the received message header.  For example:
+
+```
+    grep -E 'Authentication-Results' /var/log/maillog | tail -20
+```
+
+The log path depends on your system.  Some OpenDKIM packages log only the
+header insertion; the message header is also a useful place to check.
+
+`dkim=none` means OpenDKIM ran but found no signature.  OpenDMARC normally
+stores no signature row for that message.  Only messages that arrive after
+OpenDKIM starts and have a DKIM signature produce rows in `signatures`.
+Messages imported before OpenDKIM was configured keep their old results.
 
 After new external mail arrives, run the importer and check the DKIM results
 stored in SQLite:
@@ -358,15 +440,20 @@ stored in SQLite:
     '
 ```
 
-If `signatures` is 0, or every result is `none`, OpenDMARC is not receiving
-DKIM results.  Check that OpenDKIM is running, that it listens on port 8891,
-and that its Sendmail filter line comes before OpenDMARC.  Only new messages
-get DKIM results; messages imported earlier stay unchanged.
+A result of `pass` (code 0) means DKIM verification succeeded.  If
+`signatures` is 0, or every stored result is `none`, OpenDMARC has not stored
+a DKIM result yet.  Check that a new signed message arrived after OpenDKIM was
+started, that OpenDKIM is active and listening on its socket, and that its
+Sendmail filter line comes before OpenDMARC.  Check the OpenDKIM and OpenDMARC
+logs and the `Authentication-Results` header.  If the header says
+`dkim=none`, the test message had no DKIM signature; send a fresh message from
+an external provider that signs its mail, such as Gmail.
 
 ### Deploy Mail-DMARC-Reporter
 
-On your workstation, build the distribution archive and copy it to the mail
-host:
+Build the distribution archive on your workstation and copy it to the mail
+host.  Replace `user`, `mail.example.com`, the archive name and the version
+if they differ.
 
 ```
     cd /path/to/Mail-DMARC-Reporter
@@ -375,12 +462,13 @@ host:
     scp Mail-DMARC-Reporter-0.001.tar.gz user@mail.example.com:/tmp/
 ```
 
-Replace `user` with your SSH user if it is different.
-
-On `mail.example.com`, install it for the system Perl 5.16.3:
+On the mail host, install it with the Perl that will run the cron jobs.  The
+example uses the system Perl 5.16.3 on Amazon Linux 2.  Set `PERL` to the full
+path of the Perl that has the modules from the dependency step:
 
 ```
     PERL=$(command -v perl)
+    # or, for example: PERL=/opt/perl/bin/perl
     cd /tmp
     tar xzf Mail-DMARC-Reporter-0.001.tar.gz
     cd Mail-DMARC-Reporter-0.001
@@ -395,12 +483,14 @@ On `mail.example.com`, install it for the system Perl 5.16.3:
 ```
 
 Create the cron jobs and test the commands.  Change `ORG_NAME`,
-`DMARC_EMAIL` and `DMARC_FROM` if your real values differ.  Use an address
-that exists and can receive mail for both addresses; this example uses
-`dmarc@example.com`.
+`DMARC_EMAIL`, `DMARC_FROM`, `HISTORY` and `DB` if your values differ.
+Use an address that exists and can receive mail for both addresses; this
+example uses `dmarc@example.com`.
 
 ```
     BIN_DIR=$($PERL -MConfig -e 'print $Config{installscript}')
+    HISTORY=/var/spool/opendmarc/history.dat
+    DB=/var/lib/dmarc-reporter/dmarc.sqlite
     ORG_NAME='Example Receiver'
     DMARC_EMAIL='dmarc@example.com'
     DMARC_FROM='dmarc-noreply@example.com'
@@ -409,17 +499,17 @@ that exists and can receive mail for both addresses; this example uses
     SHELL=/bin/sh
     PATH=/usr/local/bin:/usr/bin:/bin
     CRON_TZ=UTC
-    */10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history /var/spool/opendmarc/history.dat --db /var/lib/dmarc-reporter/dmarc.sqlite
-    15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db /var/lib/dmarc-reporter/dmarc.sqlite --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
+    */10 * * * * root $PERL $BIN_DIR/dmarc-import-history --history $HISTORY --db $DB
+    15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db $DB --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM'
     EOF
     sudo chmod 0644 /etc/cron.d/dmarc-reporter
 
     sudo $PERL $BIN_DIR/dmarc-import-history \
-        --history /var/spool/opendmarc/history.dat \
-        --db /var/lib/dmarc-reporter/dmarc.sqlite
+        --history "$HISTORY" \
+        --db "$DB"
 
     sudo $PERL $BIN_DIR/dmarc-send-reports --dry-run \
-        --db /var/lib/dmarc-reporter/dmarc.sqlite \
+        --db "$DB" \
         --org-name "$ORG_NAME" \
         --email "$DMARC_EMAIL" \
         --from "$DMARC_FROM"
@@ -427,7 +517,9 @@ that exists and can receive mail for both addresses; this example uses
 
 The cron job imports history every 10 minutes.  It sends reports at 00:15 UTC
 for the previous UTC day.  The history file can be empty until OpenDMARC
-processes mail with a DMARC record.
+processes mail with a DMARC record.  The database path must be writable by the
+account that runs cron.  The cron file location and layout differ on some
+systems; use the cron configuration for your system.
 
 ## Methods
 
@@ -928,3 +1020,11 @@ Copyright 2026 Nigel Horne.
 Usage is subject to the GPL2 licence terms.
 If you use it,
 please let me know.
+
+## Pod Errors
+
+Hey! **The above document had some coding errors, which are explained below:**
+
+- Around line 613:
+
+    Non-ASCII character seen before =encoding in '≙'. Assuming UTF-8
