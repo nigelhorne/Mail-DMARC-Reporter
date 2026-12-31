@@ -398,6 +398,16 @@ processes mail with a DMARC record.  The database path must be writable by the
 account that runs cron.  The cron file location and layout differ on some
 systems; use the cron configuration for your system.
 
+cron sends the summary of the job output, not C<dmarc-send-reports>.  Some
+cron versions, such as cronie 1.4.11, cannot set the sender of this summary.
+To set the sender, turn off cron's own mail and pipe the output to sendmail:
+
+	MAILTO=""
+	15 0 * * * root $PERL $BIN_DIR/dmarc-send-reports --db $DB --org-name '$ORG_NAME' --email '$DMARC_EMAIL' --from '$DMARC_FROM' 2>&1 | /usr/sbin/sendmail -f "$DMARC_FROM" -F 'DMARC Reporter' "$DMARC_EMAIL"
+
+This sets the sender address and the C<From:> header of the summary email.
+The DMARC report emails already use the address in C<--from>.
+
 =head1 SEE ALSO
 
 L<Mail::DMARC::Reporter>
